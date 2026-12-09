@@ -311,6 +311,54 @@ export class SportyBetClient {
     const cleanCode = code.trim().toUpperCase();
     const url = `${config.baseUrl}/api/${region}/orders/share/${encodeURIComponent(cleanCode)}`;
     const json = await this.getJson(url, region, `share:${region}:${cleanCode}`);
-    return json.data;
+    const data = json?.data;
+
+    if (!data || !Array.isArray(data.outcomes)) {
+      throw new Error(`Booking code ${cleanCode} not found, expired, or empty in region ${region}.`);
+    }
+
+    let combinedOdds = 1;
+    const games = data.outcomes.map((ev: any) => {
+      const selections = (ev.markets ?? []).flatMap((m: any) =>
+        (m.outcomes ?? []).map((o: any) => {
+          const oddsNum = Number(o.odds ?? 0);
+          if (oddsNum > 0) combinedOdds *= oddsNum;
+          return {
+            marketId: String(m.id ?? ""),
+            marketName: m.desc ?? m.name ?? "Unknown Market",
+            specifier: m.specifier ?? null,
+            outcomeId: String(o.id ?? ""),
+            pick: o.desc ?? o.name ?? "Unknown Pick",
+            odds: oddsNum,
+            status: o.isActive === 1 ? "active" : "suspended_or_ended",
+          };
+        })
+      );
+
+      return {
+        eventId: ev.eventId,
+        match: `${ev.homeTeamName ?? "Home"} vs ${ev.awayTeamName ?? "Away"}`,
+        sport: ev.sport?.name ?? "Football",
+        country: ev.sport?.category?.name ?? "Unknown",
+        league: ev.sport?.category?.tournament?.name ?? "Unknown",
+        kickoffWAT: ev.estimateStartTime
+          ? new Date(ev.estimateStartTime).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })
+          : "Unknown",
+        eventStatus: ev.status ?? ev.matchStatus ?? "NotStarted",
+        selections,
+      };
+    });
+
+    return {
+      bookingCode: data.shareCode ?? cleanCode,
+      region,
+      totalGames: games.length,
+      totalOdds: Number(combinedOdds.toFixed(2)),
+      games,
+      rawMeta: {
+        createTime: data.createTime ?? null,
+        deadline: data.deadline ?? null,
+      },
+    };
   }
 }

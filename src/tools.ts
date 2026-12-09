@@ -459,7 +459,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
   // 9. Inspect Existing Booking Code
   server.tool(
     "sportybet_get_booking_status",
-    "Read and inspect an existing SportyBet booking code.",
+    "Retrieve all games, teams, markets, picks, and odds from a SportyBet booking code (share code). Always call this tool when a user shares a booking code to inspect or review a betslip.",
     {
       bookingCode: z.string().min(4).max(16),
       region: RegionSchema,
@@ -478,4 +478,27 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       }
     }
   );
+
+  server.tool(
+    "sportybet_get_booking_games",
+    "Retrieve all matches, teams, markets, picks, kickoff times, and odds from a SportyBet booking code (e.g. U0V93G). Call this whenever a user asks to load, inspect, analyze, or retrieve games from a booking code.",
+    {
+      bookingCode: z.string().min(4).max(16).describe("The SportyBet booking/share code (e.g. U0V93G)"),
+      region: RegionSchema.optional().default("ng"),
+    },
+    async ({ bookingCode, region }) => {
+      try {
+        const data = await client.getBookingCode(bookingCode, (region ?? "ng") as SportyRegion);
+        return {
+          content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+        };
+      } catch (err: any) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+        };
+      }
+    }
+  );
+
 }
