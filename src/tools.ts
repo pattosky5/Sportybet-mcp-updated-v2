@@ -501,4 +501,146 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
     }
   );
 
+
+  // 11. Batch Analyze Multiple Fixtures
+  server.tool(
+    "sportybet_analyze_fixtures_batch",
+    "Fetch and analyze deep markets, implied probabilities, bookmaker margin, and top picks for multiple fixtures in a single batch call.",
+    {
+      eventIds: z
+        .array(z.string())
+        .min(1)
+        .max(15)
+        .describe("List of SportyBet event IDs (e.g. [\"sr:match:12345\"]) to analyze in batch."),
+      sport: z
+        .enum(["football", "basketball", "tennis", "table_tennis", "efootball"])
+        .optional()
+        .default("football")
+        .describe("Sport key for the fixtures."),
+      region: RegionSchema.optional(),
+      marketFilter: z
+        .string()
+        .optional()
+        .describe("Optional case-insensitive market name filter (e.g. \"1X2\", \"Over/Under\", \"GG\", \"Double Chance\")."),
+      minOdds: z
+        .number()
+        .optional()
+        .default(1.2)
+        .describe("Minimum odds threshold for highlighted picks (default 1.20 for bonus eligibility)."),
+      maxOdds: z
+        .number()
+        .optional()
+        .default(3.5)
+        .describe("Maximum odds threshold for highlighted picks (default 3.50)."),
+      includeAllMarkets: z
+        .boolean()
+        .optional()
+        .default(false)
+        .describe("Include full filtered market trees in output (default false for compact analysis)."),
+    },
+    async ({ eventIds, sport, region, marketFilter, minOdds, maxOdds, includeAllMarkets }) => {
+      try {
+        const reg = (region ?? config.defaultRegion) as SportyRegion;
+        const results = await Promise.allSettled(
+          eventIds.map((id) => client.fetchEventDetails(id, sport as SportKey, reg))
+        );
+
+        const analyzed: any[] = [];
+        const failed: any[] = [];
+
+        results.forEach((res, idx) => {
+          const eventId = eventIds[idx];
+          if (res.status === "rejected" || !res.value) {
+            failed.push({
+              eventId,
+              error: res.status === "rejected" ? res.reason?.message || "Fetch failed" : "Fixture not found",
+            });
+            return;
+          }
+
+          const ev = res.value;
+          let markets = ev.markets || [];
+          if (marketFilter) {
+            const q = marketFilter.toLowerCase();
+            markets = markets.filter((m: any) => m.marketName?.toLowerCase().includes(q));
+          }
+
+          const marketSummaries = markets.map((m: any) => {
+            const activeOutcomes = (m.outcomes || []).filter((o: any) => o.isActive && o.odds > 1);
+            const impliedProbSum = activeOutcomes.reduce((sum: number, o: any) => sum + 1 / o.odds, 0);
+            const overroundPercent = impliedProbSum > 0 ? Number(((impliedProbSum - 1) * 100).toFixed(2)) : null;
+
+            return {
+              marketId: m.marketId,
+              marketName: m.marketName,
+              specifier: m.specifier,
+              overroundPercent,
+              outcomes: activeOutcomes.map((o: any) => ({
+                outcomeId: o.outcomeId,
+                outcomeName: o.outcomeName,
+                odds: o.odds,
+                impliedProbabilityPercent: Number(((1 / o.odds) * 100).toFixed(2)),
+                qualifiesForBonus: o.odds >= 1.2,
+              })),
+            };
+          });
+
+          const topPicks: any[] = [];
+          for (const m of marketSummaries) {
+            for (const o of m.outcomes) {
+              if (o.odds >= minOdds && o.odds <= maxOdds) {
+                topPicks.push({
+                  marketId: m.marketId,
+                  marketName: m.marketName,
+                  specifier: m.specifier,
+                  outcomeId: o.outcomeId,
+                  outcomeName: o.outcomeName,
+                  odds: o.odds,
+                  impliedProbabilityPercent: o.impliedProbabilityPercent,
+                  qualifiesForBonus: o.qualifiesForBonus,
+                });
+              }
+            }
+          }
+          topPicks.sort((a, b) => a.odds - b.odds);
+
+          analyzed.push({
+            eventId: ev.eventId,
+            sport: ev.sport,
+            match: `${ev.homeTeam} vs ${ev.awayTeam}`,
+            league: ev.league,
+            startTimeWAT: ev.startTimeWAT,
+            totalMarketsAnalyzed: marketSummaries.length,
+            topPicks: topPicks.slice(0, 8),
+            ...(includeAllMarkets ? { markets: marketSummaries } : {}),
+          });
+        });
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify(
+                {
+                  requestedCount: eventIds.length,
+                  analyzedCount: analyzed.length,
+                  failedCount: failed.length,
+                  analyzed,
+                  ...(failed.length > 0 ? { failed } : {}),
+                },
+                null,
+                2
+              ),
+            },
+          ],
+        };
+      } catch (err: any) {
+        return {
+          isError: true,
+          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+        };
+      }
+    }
+  );
+
 }
