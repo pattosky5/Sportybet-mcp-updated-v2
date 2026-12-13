@@ -27,6 +27,25 @@ function matchesKickoffWindow(hourWAT: number, window?: string): boolean {
   return true;
 }
 
+function safeJson(obj: any): string {
+  const MAX_CHARS = 24000;
+  let str = JSON.stringify(obj);
+  if (str.length <= MAX_CHARS) return str;
+  if (obj && typeof obj === "object") {
+    for (const key of ["analyzed", "fixtures", "matches", "legs", "markets", "events"]) {
+      if (Array.isArray(obj[key]) && obj[key].length > 1) {
+        const trimmed = [...obj[key]];
+        while (trimmed.length > 1) {
+          trimmed.pop();
+          const candidate = JSON.stringify({ ...obj, [key]: trimmed, truncatedForTokenLimit: true, returnedCount: trimmed.length });
+          if (candidate.length <= MAX_CHARS) return candidate;
+        }
+      }
+    }
+  }
+  return str.slice(0, MAX_CHARS) + "...[TRUNCATED_FOR_TOKEN_LIMIT]";
+}
+
 export function registerTools(server: McpServer, client: SportyBetClient): void {
   // 1. Get Upcoming Fixtures
   server.tool(
@@ -72,14 +91,14 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify({ count: sliced.length, fixtures: sliced }, null, 2),
+              text: safeJson({ count: sliced.length, fixtures: sliced }),
             },
           ],
         };
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -112,12 +131,12 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           );
         }
         return {
-          content: [{ type: "text", text: JSON.stringify(event, null, 2) }],
+          content: [{ type: "text", text: safeJson(event) }],
         };
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -139,14 +158,14 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify({ count: live.length, events: live.slice(0, limit) }, null, 2),
+              text: safeJson({ count: live.length, events: live.slice(0, limit) }),
             },
           ],
         };
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -182,14 +201,14 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify({ query, count: matches.length, matches }, null, 2),
+              text: safeJson({ query, count: matches.length, matches }),
             },
           ],
         };
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -247,7 +266,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify(
+              text: safeJson(
                 {
                   disclaimer: "Mathematical filtering only; no outcome is guaranteed.",
                   count: Math.min(candidates.length, limit),
@@ -262,7 +281,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -278,7 +297,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
     async ({ odds }) => {
       const breakdown = calculateSportyBonus(odds);
       return {
-        content: [{ type: "text", text: JSON.stringify(breakdown, null, 2) }],
+        content: [{ type: "text", text: safeJson(breakdown) }],
       };
     }
   );
@@ -342,7 +361,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify(
+              text: safeJson(
                 {
                   bookingCode: shareData.shareCode,
                   shareURL: shareData.shareURL,
@@ -364,7 +383,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -431,7 +450,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify(
+              text: safeJson(
                 {
                   originalCode: bookingCode.toUpperCase(),
                   newBookingCode: shareData.shareCode,
@@ -450,7 +469,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -468,12 +487,12 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       try {
         const data = await client.getBookingCode(bookingCode, region as SportyRegion);
         return {
-          content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+          content: [{ type: "text", text: safeJson(data) }],
         };
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -490,12 +509,12 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       try {
         const data = await client.getBookingCode(bookingCode, (region ?? "ng") as SportyRegion);
         return {
-          content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
+          content: [{ type: "text", text: safeJson(data) }],
         };
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
@@ -613,7 +632,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify({
+              text: safeJson({
                 count: analyzed.length,
                 schema: "outcomes: [outcomeId, outcomeName, odds]",
                 analyzed,
@@ -625,7 +644,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       } catch (err: any) {
         return {
           isError: true,
-          content: [{ type: "text", text: JSON.stringify({ error: err.message }) }],
+          content: [{ type: "text", text: safeJson({ error: err.message }) }],
         };
       }
     }
