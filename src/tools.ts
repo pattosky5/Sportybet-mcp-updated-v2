@@ -505,7 +505,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
   // 11. Batch Analyze Multiple Fixtures
   server.tool(
     "sportybet_analyze_fixtures_batch",
-    "Fetch and analyze deep markets, implied probabilities, bookmaker margin, and top picks for multiple fixtures in a single batch call.",
+    "Fetch and analyze a targeted class of markets (core, goals, halves, handicap, stats, or all) with implied probabilities and bookmaker margin across multiple fixtures in one batch call.",
     {
       eventIds: z
         .array(z.string())
@@ -518,10 +518,15 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
         .default("football")
         .describe("Sport key for the fixtures."),
       region: RegionSchema.optional(),
+      marketClass: z
+        .enum(["core", "goals", "halves", "handicap", "stats", "all"])
+        .optional()
+        .default("core")
+        .describe("Class of markets to analyze: core (1X2, DC, DNB, O/U, GG), goals (O/U, GG, team totals), halves (1st/2nd half, HT/FT), handicap (handicaps & combos), stats (corners, cards/bookings, shots, offsides, fouls, throw-ins), or all."),
       marketFilter: z
         .string()
         .optional()
-        .describe("Optional case-insensitive market name filter (e.g. \"1X2\", \"Over/Under\", \"GG\", \"Double Chance\")."),
+        .describe("Optional custom keyword filter (overrides marketClass if provided)."),
       minOdds: z
         .number()
         .optional()
@@ -530,17 +535,20 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       maxOdds: z
         .number()
         .optional()
-        .default(3.5)
-        .describe("Maximum odds threshold for highlighted picks (default 3.50)."),
-      includeAllMarkets: z
-        .boolean()
-        .optional()
-        .default(false)
-        .describe("Include full filtered market trees in output (default false for compact analysis)."),
+        .default(4.0)
+        .describe("Maximum odds threshold for highlighted picks (default 4.00)."),
     },
-    async ({ eventIds, sport, region, marketFilter, minOdds, maxOdds, includeAllMarkets }) => {
+    async ({ eventIds, sport, region, marketClass, marketFilter, minOdds, maxOdds }) => {
       try {
         const reg = (region ?? config.defaultRegion) as SportyRegion;
+        const CLASS_KEYWORDS: Record<string, string[]> = {
+          core: ["1x2", "double chance", "draw no bet", "over/under", "gg/ng", "both teams to score"],
+          goals: ["over/under", "gg/ng", "both teams to score", "home over/under", "away over/under", "multi goals", "exact goals"],
+          halves: ["1st half", "2nd half", "ht/ft", "half time"],
+          handicap: ["handicap", "asian", "1x2 &", "double chance &"],
+          stats: ["corner", "booking", "card", "shot", "offside", "foul", "throw in", "throw-in", "goal kick", "free kick"],
+        };
+
         const results = await Promise.allSettled(
           eventIds.map((id) => client.fetchEventDetails(id, sport as SportKey, reg))
         );
@@ -560,9 +568,16 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
 
           const ev = res.value;
           let markets = ev.markets || [];
+
           if (marketFilter) {
             const q = marketFilter.toLowerCase();
             markets = markets.filter((m: any) => m.marketName?.toLowerCase().includes(q));
+          } else if (marketClass !== "all") {
+            const keywords = CLASS_KEYWORDS[marketClass] || CLASS_KEYWORDS.core;
+            markets = markets.filter((m: any) => {
+              const name = (m.marketName || "").toLowerCase();
+              return keywords.some((kw) => name.includes(kw));
+            });
           }
 
           const marketSummaries = markets.map((m: any) => {
@@ -573,36 +588,36 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
             return {
               marketId: m.marketId,
               marketName: m.marketName,
-              specifier: m.specifier,
+              ...(m.specifier ? { specifier: m.specifier } : {}),
               overroundPercent,
               outcomes: activeOutcomes.map((o: any) => ({
                 outcomeId: o.outcomeId,
                 outcomeName: o.outcomeName,
                 odds: o.odds,
-                impliedProbabilityPercent: Number(((1 / o.odds) * 100).toFixed(2)),
-                qualifiesForBonus: o.odds >= 1.2,
+                impliedProbPct: Number(((1 / o.odds) * 100).toFixed(2)),
+                bonusEligible: o.odds >= 1.2,
               })),
             };
-          });
+          }).filter((m: any) => m.outcomes.length > 0);
 
-          const topPicks: any[] = [];
+          const qualifiedPicks: any[] = [];
           for (const m of marketSummaries) {
             for (const o of m.outcomes) {
               if (o.odds >= minOdds && o.odds <= maxOdds) {
-                topPicks.push({
+                qualifiedPicks.push({
                   marketId: m.marketId,
                   marketName: m.marketName,
-                  specifier: m.specifier,
+                  ...(m.specifier ? { specifier: m.specifier } : {}),
                   outcomeId: o.outcomeId,
                   outcomeName: o.outcomeName,
                   odds: o.odds,
-                  impliedProbabilityPercent: o.impliedProbabilityPercent,
-                  qualifiesForBonus: o.qualifiesForBonus,
+                  impliedProbPct: o.impliedProbPct,
+                  bonusEligible: o.bonusEligible,
                 });
               }
             }
           }
-          topPicks.sort((a, b) => a.odds - b.odds);
+          qualifiedPicks.sort((a, b) => a.odds - b.odds);
 
           analyzed.push({
             eventId: ev.eventId,
@@ -610,9 +625,10 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
             match: `${ev.homeTeam} vs ${ev.awayTeam}`,
             league: ev.league,
             startTimeWAT: ev.startTimeWAT,
-            totalMarketsAnalyzed: marketSummaries.length,
-            topPicks: topPicks.slice(0, 8),
-            ...(includeAllMarkets ? { markets: marketSummaries } : {}),
+            marketClass: marketFilter ? `custom:${marketFilter}` : marketClass,
+            matchedMarketsCount: marketSummaries.length,
+            markets: marketSummaries,
+            qualifiedPicks,
           });
         });
 
@@ -620,17 +636,13 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           content: [
             {
               type: "text",
-              text: JSON.stringify(
-                {
-                  requestedCount: eventIds.length,
-                  analyzedCount: analyzed.length,
-                  failedCount: failed.length,
-                  analyzed,
-                  ...(failed.length > 0 ? { failed } : {}),
-                },
-                null,
-                2
-              ),
+              text: JSON.stringify({
+                requestedCount: eventIds.length,
+                analyzedCount: analyzed.length,
+                failedCount: failed.length,
+                analyzed,
+                ...(failed.length > 0 ? { failed } : {}),
+              }),
             },
           ],
         };
@@ -642,5 +654,4 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       }
     }
   );
-
 }
