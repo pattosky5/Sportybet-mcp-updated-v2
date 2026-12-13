@@ -27,7 +27,7 @@ function matchesKickoffWindow(hourWAT: number, window?: string): boolean {
   return true;
 }
 
-function safeJson(obj: any): string {
+function safeJson(obj: any, ..._args: any[]): string {
   const MAX_CHARS = 24000;
   let str = JSON.stringify(obj);
   if (str.length <= MAX_CHARS) return str;
@@ -271,10 +271,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
                   disclaimer: "Mathematical filtering only; no outcome is guaranteed.",
                   count: Math.min(candidates.length, limit),
                   candidates: candidates.slice(0, limit),
-                },
-                null,
-                2
-              ),
+                }),
             },
           ],
         };
@@ -373,10 +370,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
                   legs: valid,
                   warnings,
                   safetyNotice: "Booking code prepared only. No wager or stake has been placed.",
-                },
-                null,
-                2
-              ),
+                }),
             },
           ],
         };
@@ -459,10 +453,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
                   keptCount: keptInputs.length,
                   droppedLegs,
                   safetyNotice: "Booking code cloned only. No wager or stake has been placed.",
-                },
-                null,
-                2
-              ),
+                }),
             },
           ],
         };
