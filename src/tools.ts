@@ -505,7 +505,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
   // 11. Batch Analyze Multiple Fixtures
   server.tool(
     "sportybet_analyze_fixtures_batch",
-    "Fetch and analyze a targeted class of markets (core, goals, halves, handicap, stats, or all) with implied probabilities and bookmaker margin across multiple fixtures in one batch call.",
+    "Fetch and analyze deep markets for multiple fixtures in a single compact batch call. Each market returns { id, name, spec?, vigPct, outcomes: [[outcomeId, outcomeName, odds]] }.",
     {
       eventIds: z
         .array(z.string())
@@ -522,7 +522,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
         .enum(["core", "goals", "halves", "handicap", "stats", "all"])
         .optional()
         .default("core")
-        .describe("Class of markets to analyze: core (1X2, DC, DNB, O/U, GG), goals (O/U, GG, team totals), halves (1st/2nd half, HT/FT), handicap (handicaps & combos), stats (corners, cards/bookings, shots, offsides, fouls, throw-ins), or all."),
+        .describe("Market class: core (1X2, DC, DNB, O/U, GG), goals (O/U, GG, team totals), halves (1st/2nd half, HT/FT), handicap (handicaps & combos), stats (corners, cards, shots, offsides, fouls, throw-ins), or all."),
       marketFilter: z
         .string()
         .optional()
@@ -530,13 +530,13 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
       minOdds: z
         .number()
         .optional()
-        .default(1.2)
-        .describe("Minimum odds threshold for highlighted picks (default 1.20 for bonus eligibility)."),
+        .default(1.01)
+        .describe("Filter outcomes to odds >= minOdds (default 1.01)."),
       maxOdds: z
         .number()
         .optional()
-        .default(4.0)
-        .describe("Maximum odds threshold for highlighted picks (default 4.00)."),
+        .default(50)
+        .describe("Filter outcomes to odds <= maxOdds (default 50)."),
     },
     async ({ eventIds, sport, region, marketClass, marketFilter, minOdds, maxOdds }) => {
       try {
@@ -580,55 +580,32 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
             });
           }
 
-          const marketSummaries = markets.map((m: any) => {
-            const activeOutcomes = (m.outcomes || []).filter((o: any) => o.isActive && o.odds > 1);
-            const impliedProbSum = activeOutcomes.reduce((sum: number, o: any) => sum + 1 / o.odds, 0);
-            const overroundPercent = impliedProbSum > 0 ? Number(((impliedProbSum - 1) * 100).toFixed(2)) : null;
+          const compactMarkets = markets
+            .map((m: any) => {
+              const active = (m.outcomes || []).filter((o: any) => o.isActive && o.odds > 1);
+              const probSum = active.reduce((sum: number, o: any) => sum + 1 / o.odds, 0);
+              const vigPct = probSum > 0 ? Number(((probSum - 1) * 100).toFixed(2)) : null;
 
-            return {
-              marketId: m.marketId,
-              marketName: m.marketName,
-              ...(m.specifier ? { specifier: m.specifier } : {}),
-              overroundPercent,
-              outcomes: activeOutcomes.map((o: any) => ({
-                outcomeId: o.outcomeId,
-                outcomeName: o.outcomeName,
-                odds: o.odds,
-                impliedProbPct: Number(((1 / o.odds) * 100).toFixed(2)),
-                bonusEligible: o.odds >= 1.2,
-              })),
-            };
-          }).filter((m: any) => m.outcomes.length > 0);
+              const filteredOutcomes = active
+                .filter((o: any) => o.odds >= minOdds && o.odds <= maxOdds)
+                .map((o: any) => [o.outcomeId, o.outcomeName, o.odds]);
 
-          const qualifiedPicks: any[] = [];
-          for (const m of marketSummaries) {
-            for (const o of m.outcomes) {
-              if (o.odds >= minOdds && o.odds <= maxOdds) {
-                qualifiedPicks.push({
-                  marketId: m.marketId,
-                  marketName: m.marketName,
-                  ...(m.specifier ? { specifier: m.specifier } : {}),
-                  outcomeId: o.outcomeId,
-                  outcomeName: o.outcomeName,
-                  odds: o.odds,
-                  impliedProbPct: o.impliedProbPct,
-                  bonusEligible: o.bonusEligible,
-                });
-              }
-            }
-          }
-          qualifiedPicks.sort((a, b) => a.odds - b.odds);
+              return {
+                id: m.marketId,
+                name: m.marketName,
+                ...(m.specifier ? { spec: m.specifier } : {}),
+                vigPct,
+                outcomes: filteredOutcomes,
+              };
+            })
+            .filter((m: any) => m.outcomes.length > 0);
 
           analyzed.push({
             eventId: ev.eventId,
-            sport: ev.sport,
             match: `${ev.homeTeam} vs ${ev.awayTeam}`,
             league: ev.league,
             startTimeWAT: ev.startTimeWAT,
-            marketClass: marketFilter ? `custom:${marketFilter}` : marketClass,
-            matchedMarketsCount: marketSummaries.length,
-            markets: marketSummaries,
-            qualifiedPicks,
+            markets: compactMarkets,
           });
         });
 
@@ -637,9 +614,8 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
             {
               type: "text",
               text: JSON.stringify({
-                requestedCount: eventIds.length,
-                analyzedCount: analyzed.length,
-                failedCount: failed.length,
+                count: analyzed.length,
+                schema: "outcomes: [outcomeId, outcomeName, odds]",
                 analyzed,
                 ...(failed.length > 0 ? { failed } : {}),
               }),
