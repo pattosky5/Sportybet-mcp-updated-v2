@@ -28,7 +28,7 @@ function matchesKickoffWindow(hourWAT: number, window?: string): boolean {
 }
 
 function safeJson(obj: any, ..._args: any[]): string {
-  const MAX_CHARS = 24000;
+  const MAX_CHARS = 8000;
   let str = JSON.stringify(obj);
   if (str.length <= MAX_CHARS) return str;
   if (obj && typeof obj === "object") {
@@ -43,7 +43,7 @@ function safeJson(obj: any, ..._args: any[]): string {
       }
     }
   }
-  return str.slice(0, MAX_CHARS) + "...[TRUNCATED_FOR_TOKEN_LIMIT]";
+  return JSON.stringify({ truncatedForTokenLimit: true, note: "Response trimmed to fit context window. Do not re-call this tool; answer with available data.", preview: str.slice(0, MAX_CHARS - 300) });
 }
 
 export function registerTools(server: McpServer, client: SportyBetClient): void {
