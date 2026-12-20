@@ -4,6 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { SportyBetClient } from "./client.js";
 import { registerTools } from "./tools.js";
+import { registerProEngines } from "./proEngines.js";
 
 const sharedClient = new SportyBetClient();
 
@@ -13,6 +14,7 @@ function createMcpServer(): McpServer {
     version: "2.1.0",
   });
   registerTools(server, sharedClient);
+  registerProEngines(server);
   return server;
 }
 
