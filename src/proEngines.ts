@@ -87,7 +87,7 @@ export function registerProEngines(server: McpServer): void {
               if (!t1 || !t2) continue;
               seen.add(eid);
               const esdStr = String(esd);
-              const watStr = esdStr.length >= 12 ? `${esdStr.slice(8, 10)}:${esdStr.slice(10, 12)} WAT` : "TBD WAT";
+              const watStr = esdStr.length >= 12 ? `${esdStr.slice(0, 4)}-${esdStr.slice(4, 6)}-${esdStr.slice(6, 8)} ${esdStr.slice(8, 10)}:${esdStr.slice(10, 12)} WAT` : "TBD WAT";
               lines.push(`[${comp}] ${watStr} | ${t1} vs ${t2} | id:${eid}`);
               if (lines.length >= limit) break;
             }
@@ -203,7 +203,7 @@ export function registerProEngines(server: McpServer): void {
                 if (!t1 || !t2) continue;
                 seen.add(eid);
                 const esdStr = String(esd);
-                const watStr = esdStr.length >= 12 ? `${esdStr.slice(8, 10)}:${esdStr.slice(10, 12)} WAT` : "TBD WAT";
+                const watStr = esdStr.length >= 12 ? `${esdStr.slice(0, 4)}-${esdStr.slice(4, 6)}-${esdStr.slice(6, 8)} ${esdStr.slice(8, 10)}:${esdStr.slice(10, 12)} WAT` : "TBD WAT";
                 lines.push(`[${label}] ${watStr} | ${t1} vs ${t2}`);
                 if (lines.length >= limit) break;
               }
