@@ -8,6 +8,30 @@ interface CacheEntry<T> {
   data: T;
 }
 
+export interface FormSplits {
+  hSample: number;
+  aSample: number;
+  hO15: string;
+  aO15: string;
+  combO15Pct: number;
+  hO25: string;
+  aO25: string;
+  combO25Pct: number;
+  hScored: string;
+  aScored: string;
+  combTeam05Pct: number;
+  hConceded: string;
+  aConceded: string;
+  estTotalGoals: number;
+}
+
+export interface ShareSelectionInput {
+  eventId: string;
+  marketId: string;
+  specifier?: string;
+  outcomeId: string;
+}
+
 class RateLimiter {
   private activeCount = 0;
   private queue: Array<() => void> = [];
@@ -255,13 +279,122 @@ export class SportyBetClient {
     );
   }
 
-  /**
-   * SAFETY BOUNDARY:
-   * Only posts to /orders/share (anonymous booking code creation).
-   * Single-attempt only (never auto-retried). Contains zero stake/wager logic.
-   */
+  async fetchMatchFormSplits(eventId: string): Promise<FormSplits | null> {
+    const cacheKey = `form:${eventId}`;
+    const cached = this.cache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data as FormSplits | null;
+    }
+
+    const numericId = eventId.replace("sr:match:", "").trim();
+    if (!/^\d+$/.test(numericId)) return null;
+
+    const url = `https://sportradar.com{numericId}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+
+    try {
+      const res = await fetch(url, {
+        headers: {
+          Accept: "application/json",
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) return null;
+
+      const json: any = await res.json();
+      const doc = json?.doc?.[0]?.data;
+      if (!doc) return null;
+
+      const homeTeamId = doc?.home?._id;
+      const awayTeamId = doc?.away?._id;
+      const homeLast: any[] = Array.isArray(doc?.home?.lastmatches)
+        ? doc.home.lastmatches.slice(0, 8)
+        : [];
+      const awayLast: any[] = Array.isArray(doc?.away?.lastmatches)
+        ? doc.away.lastmatches.slice(0, 8)
+        : [];
+
+      if (!homeTeamId || !awayTeamId || homeLast.length < 5 || awayLast.length < 5) {
+        return null;
+      }
+
+      const analyzeSide = (matches: any[], targetTeamId: number) => {
+        let valid = 0, o15 = 0, o25 = 0, scored = 0, conceded = 0, totalGoalsFor = 0;
+        for (const m of matches) {
+          const hGoals = m?.result?.home;
+          const aGoals = m?.result?.away;
+          if (typeof hGoals !== "number" || typeof aGoals !== "number") continue;
+          valid++;
+          if (hGoals + aGoals >= 2) o15++;
+          if (hGoals + aGoals >= 3) o25++;
+          const wasHome = m?.teams?.home?._id === targetTeamId;
+          const gf = wasHome ? hGoals : aGoals;
+          const ga = wasHome ? aGoals : hGoals;
+          totalGoalsFor += gf;
+          if (gf >= 1) scored++;
+          if (ga >= 1) conceded++;
+        }
+        return { valid, o15, o25, scored, conceded, totalGoalsFor };
+      };
+
+      const h = analyzeSide(homeLast, homeTeamId);
+      const a = analyzeSide(awayLast, awayTeamId);
+      if (h.valid < 5 || a.valid < 5) return null;
+
+      const result: FormSplits = {
+        hSample: h.valid,
+        aSample: a.valid,
+        hO15: `${h.o15}/${h.valid}`,
+        aO15: `${a.o15}/${a.valid}`,
+        combO15Pct: Number((((h.o15 / h.valid + a.o15 / a.valid) / 2) * 100).toFixed(1)),
+        hO25: `${h.o25}/${h.valid}`,
+        aO25: `${a.o25}/${a.valid}`,
+        combO25Pct: Number((((h.o25 / h.valid + a.o25 / a.valid) / 2) * 100).toFixed(1)),
+        hScored: `${h.scored}/${h.valid}`,
+        aScored: `${a.scored}/${a.valid}`,
+        combTeam05Pct: Number((((h.scored / h.valid + a.scored / a.valid) / 2) * 100).toFixed(1)),
+        hConceded: `${h.conceded}/${h.valid}`,
+        aConceded: `${a.conceded}/${a.valid}`,
+        estTotalGoals: Number((h.totalGoalsFor / h.valid + a.totalGoalsFor / a.valid).toFixed(2)),
+      };
+
+      this.setCache(cacheKey, result);
+      return result;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private sanitizeShareSelections(selections: ShareSelectionInput[]): Array<Record<string, string>> {
+    const seenEvents = new Set<string>();
+    const clean: Array<Record<string, string>> = [];
+
+    for (const s of selections) {
+      const evId = String(s.eventId || "").trim();
+      if (!evId || seenEvents.has(evId)) continue;
+      seenEvents.add(evId);
+
+      const entry: Record<string, string> = {
+        eventId: evId,
+        marketId: String(s.marketId).trim(),
+        outcomeId: String(s.outcomeId).trim(),
+      };
+
+      if (s.specifier !== undefined && s.specifier !== null && String(s.specifier).trim() !== "") {
+        entry.specifier = String(s.specifier).trim();
+      }
+      clean.push(entry);
+    }
+    return clean;
+  }
+
   async createShareBookingCode(
-    selections: Array<{ eventId: string; marketId: string; specifier?: string; outcomeId: string }>,
+    selections: ShareSelectionInput[],
     region: SportyRegion = config.defaultRegion
   ): Promise<any> {
     await this.limiter.acquire();
@@ -270,14 +403,8 @@ export class SportyBetClient {
 
     try {
       const url = `${config.baseUrl}/api/${region}/orders/share`;
-      const body = JSON.stringify({
-        selections: selections.map((s) => ({
-          eventId: s.eventId,
-          marketId: s.marketId,
-          specifier: s.specifier ?? "",
-          outcomeId: s.outcomeId,
-        })),
-      });
+      const sanitized = this.sanitizeShareSelections(selections);
+      const body = JSON.stringify({ selections: sanitized });
 
       const res = await fetch(url, {
         method: "POST",
@@ -291,7 +418,10 @@ export class SportyBetClient {
         throw new Error("RATE_LIMITED: Booking endpoint returned HTTP 429. Wait 15s and retry.");
       }
       if (!res.ok) {
-        throw new Error(`BOOKING_HTTP_${res.status}`);
+        const errBody = await res.text().catch(() => "");
+        const err: any = new Error(`BOOKING_HTTP_${res.status}${errBody ? `: ${errBody.slice(0, 120)}` : ""}`);
+        err.httpStatus = res.status;
+        throw err;
       }
 
       const json = await res.json();
@@ -299,11 +429,70 @@ export class SportyBetClient {
         throw new Error(`BOOKING_REJECTED_${json?.message ?? json?.bizCode}`);
       }
 
-      log("info", "booking_code_created", { region, legs: selections.length });
+      log("info", "booking_code_created", { region, legs: sanitized.length });
       return json.data;
     } finally {
       clearTimeout(timeout);
       this.limiter.release();
+    }
+  }
+
+  async createShareBookingCodeWithAutoRepair(
+    selections: ShareSelectionInput[],
+    region: SportyRegion = config.defaultRegion
+  ): Promise<{
+    shareData: any;
+    keptSelections: ShareSelectionInput[];
+    droppedWarnings: Array<{ eventId: string; marketId: string; outcomeId: string; reason: string }>;
+  }> {
+    try {
+      const shareData = await this.createShareBookingCode(selections, region);
+      return { shareData, keptSelections: selections, droppedWarnings: [] };
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      if (!msg.includes("BOOKING_HTTP_422") && !msg.includes("BOOKING_REJECTED")) {
+        throw err;
+      }
+
+      log("warn", "booking_422_auto_repair_triggered", { totalLegs: selections.length, msg });
+
+      const droppedWarnings: Array<{
+        eventId: string;
+        marketId: string;
+        outcomeId: string;
+        reason: string;
+      }> = [];
+
+      const isolate = async (batch: ShareSelectionInput[]): Promise<ShareSelectionInput[]> => {
+        if (batch.length === 0) return [];
+        try {
+          await this.createShareBookingCode(batch, region);
+          return batch;
+        } catch (subErr: any) {
+          if (batch.length === 1) {
+            const bad = batch[0];
+            droppedWarnings.push({
+              eventId: bad.eventId,
+              marketId: bad.marketId,
+              outcomeId: bad.outcomeId,
+              reason: `SportyBet rejected selection (${String(subErr?.message || "HTTP_422")})`,
+            });
+            return [];
+          }
+          const mid = Math.floor(batch.length / 2);
+          const left = await isolate(batch.slice(0, mid));
+          const right = await isolate(batch.slice(mid));
+          return [...left, ...right];
+        }
+      };
+
+      const keptSelections = await isolate(selections);
+      if (keptSelections.length === 0) {
+        throw new Error("BOOKING_HTTP_422: All selections were rejected by SportyBet validation.");
+      }
+
+      const shareData = await this.createShareBookingCode(keptSelections, region);
+      return { shareData, keptSelections, droppedWarnings };
     }
   }
 

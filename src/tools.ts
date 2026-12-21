@@ -1,3 +1,4 @@
+import { registerScannerTools } from "./scanner.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { SportyBetClient } from "./client.js";
@@ -47,6 +48,7 @@ function safeJson(obj: any, ..._args: any[]): string {
 }
 
 export function registerTools(server: McpServer, client: SportyBetClient): void {
+  registerScannerTools(server, client);
   // 1. Get Upcoming Fixtures
   server.tool(
     "sportybet_get_fixtures",
@@ -342,7 +344,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           maxSlippagePercent
         );
 
-        const shareData = await client.createShareBookingCode(
+        const { shareData, keptSelections, droppedWarnings } = await client.createShareBookingCodeWithAutoRepair(
           valid.map((v) => ({
             eventId: v.eventId,
             marketId: v.marketId,
@@ -351,8 +353,10 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           })),
           region as SportyRegion
         );
-
-        const bonus = calculateSportyBonus(valid.map((v) => v.liveOdds));
+        const keptSet = new Set(keptSelections.map((k) => k.eventId));
+        const finalValid = valid.filter((v) => keptSet.has(v.eventId));
+        const allWarnings = [...warnings, ...droppedWarnings.map((w) => `${w.eventId} (${w.reason})`)];
+        const bonus = calculateSportyBonus(finalValid.map((v) => v.liveOdds));
 
         return {
           content: [
@@ -367,8 +371,8 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
                     ? new Date(shareData.deadline).toISOString()
                     : undefined,
                   oddsSummary: bonus,
-                  legs: valid,
-                  warnings,
+                  legs: finalValid,
+                  warnings: allWarnings,
                   safetyNotice: "Booking code prepared only. No wager or stake has been placed.",
                 }),
             },
