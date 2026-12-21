@@ -5,23 +5,39 @@ import { config, SportyRegion } from "./config.js";
 import { formatWAT } from "./normalizers.js";
 import { SportKey } from "./types.js";
 
+export const ALL_SPORT_KEYS = [
+  "football", "basketball", "tennis", "table_tennis", "ice_hockey",
+  "handball", "volleyball", "rugby", "baseball", "american_football",
+  "cricket", "darts", "mma", "boxing", "efootball",
+] as const;
+
 const JUNK_LEAGUE_KEYWORDS = [
-  "srl",
-  "simulated reality",
-  "esoccer",
-  "e-soccer",
-  "virtual",
-  "ebasketball",
-  "etennis",
+  "srl", "simulated reality", "esoccer", "e-soccer", "virtual",
+  "ebasketball", "etennis", "u19", "u20", "u21", "u23",
+  "youth", "reserve", "friendly", "club friendlies",
 ];
 
-function matchesKickoffWindow(hourWAT: number, window?: string): boolean {
-  if (!window || window === "all") return true;
-  if (window === "morning") return hourWAT >= 6 && hourWAT < 12;
-  if (window === "afternoon") return hourWAT >= 12 && hourWAT < 17;
-  if (window === "evening") return hourWAT >= 17 && hourWAT < 22;
-  if (window === "late_night") return hourWAT >= 22 || hourWAT < 6;
-  return true;
+function isJunkLeague(league: string, includeCups = false): boolean {
+  const lower = (league || "").toLowerCase();
+  if (JUNK_LEAGUE_KEYWORDS.some((kw) => lower.includes(kw))) return true;
+  if (!includeCups && (lower.includes("cup") || lower.includes("trophy") || lower.includes("shield"))) {
+    return true;
+  }
+  return false;
+}
+
+function getWatDateStr(epochMs: number): string {
+  return new Date(epochMs + 3600 * 1000).toISOString().slice(0, 10);
+}
+
+function resolveTargetWatDate(dateWAT?: string): string | null {
+  if (!dateWAT) return null;
+  const clean = dateWAT.trim().toLowerCase();
+  const nowMs = Date.now();
+  if (clean === "today") return getWatDateStr(nowMs);
+  if (clean === "tomorrow") return getWatDateStr(nowMs + 24 * 3600 * 1000);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) return clean;
+  return null;
 }
 
 function scoreBonusAdjustedEv(odds: number, estProb: number, bonusAware: boolean) {
@@ -29,13 +45,10 @@ function scoreBonusAdjustedEv(odds: number, estProb: number, bonusAware: boolean
   const qualifiesBonus = odds >= 1.2;
   const bonusUplift = bonusAware && qualifiesBonus ? 0.06 : 0;
   const bonusEv = estProb * (odds * (1 + bonusUplift)) - 1;
-
   let bonusTag = "NO_BONUS(<1.20)";
   if (qualifiesBonus) {
-    bonusTag =
-      odds >= 1.2 && odds <= 1.32 && estProb >= 0.78 ? "BONUS_SWEET_SPOT" : "BONUS_ELIGIBLE";
+    bonusTag = odds >= 1.2 && odds <= 1.32 && estProb >= 0.78 ? "BONUS_SWEET_SPOT" : "BONUS_ELIGIBLE";
   }
-
   return {
     rawEvPct: Number((rawEv * 100).toFixed(2)),
     bonusEvPct: Number((bonusEv * 100).toFixed(2)),
@@ -43,128 +56,150 @@ function scoreBonusAdjustedEv(odds: number, estProb: number, bonusAware: boolean
   };
 }
 
-export function registerScannerTools(server: McpServer, client: SportyBetClient): void {
+function extractSecondarySummary(sport: string, markets: any[] = []) {
+  const tags: string[] = [];
+  let o15Odds: number | null = null;
+
+  for (const m of markets) {
+    const mid = String(m.marketId || "");
+    const spec = String(m.specifier || "");
+    const active = (m.outcomes || []).filter((o: any) => o.isActive);
+    if (!active.length) continue;
+
+    if (sport === "football" || sport === "efootball") {
+      if (mid === "18" && (spec === "total=1.5" || spec === "total=2.5" || spec === "total=3.5")) {
+        const line = spec.replace("total=", "");
+        const over = active.find((o: any) => o.outcomeName === "Over");
+        const under = active.find((o: any) => o.outcomeName === "Under");
+        if (line === "1.5" && over) o15Odds = over.odds;
+        if (over || under) tags.push(`O/U ${line}: ${over?.odds ?? "-"}/${under?.odds ?? "-"}`);
+      } else if (mid === "10") {
+        const o1x = active.find((o: any) => o.outcomeName === "1X");
+        const ox2 = active.find((o: any) => o.outcomeName === "X2");
+        if (o1x || ox2) tags.push(`DC: 1X@${o1x?.odds ?? "-"}/X2@${ox2?.odds ?? "-"}`);
+      } else if (mid === "11") {
+        const h = active.find((o: any) => o.outcomeName === "1");
+        const a = active.find((o: any) => o.outcomeName === "2");
+        if (h || a) tags.push(`DNB: 1@${h?.odds ?? "-"}/2@${a?.odds ?? "-"}`);
+      } else if (mid === "29") {
+        const yes = active.find((o: any) => o.outcomeName === "Yes");
+        if (yes) tags.push(`BTTS-Y@${yes.odds}`);
+      } else if ((mid === "19" || mid === "20") && spec === "total=0.5") {
+        const over = active.find((o: any) => o.outcomeName === "Over");
+        if (over) tags.push(`${mid === "19" ? "Home" : "Away"}O0.5@${over.odds}`);
+      }
+    } else {
+      const mName = String(m.marketName || "").toLowerCase();
+      if (
+        (mName.includes("total") || mName.includes("handicap") || mName.includes("spread") ||
+         mName.includes("set") || mName.includes("over/under") || mName.includes("double chance")) &&
+        tags.length < 4
+      ) {
+        const preview = active.slice(0, 2).map((o: any) => `${o.outcomeName}@${o.odds}`).join("/");
+        tags.push(`${m.marketName}${spec ? `(${spec})` : ""}: ${preview}`);
+      }
+    }
+  }
+  return { o15Odds, marketSummary: tags.slice(0, 5).join(" | ") || "SecondaryMarketsAvailable" };
+}
+
+export function registerScannerTools(server: McpServer, client: SportyBetClient) {
   server.tool(
     "sportybet_scan_slate",
-    "PRIMARY SLATE SCANNER: Fetches live pre-match fixtures directly from SportyBet with guaranteed [SB:sr:match:...] IDs, filters by WAT kickoff window, computes parallel form hit-rates (O1.5 in 5/5, 8/10, Team 0.5), and ranks by >= 1.20 Multi-Bonus EV.",
+    "Scan upcoming pre-match SportyBet fixtures strictly for the requested sport or sport mix across all active SportyBet sports, returning native SportyBet IDs, secondary market odds, and form/EV stats.",
     {
-      sport: z
-        .enum(["football", "basketball", "tennis", "table_tennis", "efootball"])
-        .default("football"),
-      region: z.enum(["ng", "gh", "ke", "zm", "tz"]).default(config.defaultRegion),
-      hoursAhead: z.number().min(1).max(72).default(36).describe("Lookahead hours from now (WAT)"),
-      dateWAT: z
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/)
-        .optional()
-        .describe("Optional exact WAT date (YYYY-MM-DD)"),
-      kickoffWindow: z
-        .enum(["all", "morning", "afternoon", "evening", "late_night"])
-        .default("all"),
-      bonusAware: z
-        .boolean()
-        .default(true)
-        .describe("Prioritize >= 1.20 odds picks that unlock SportyBet accumulator bonus"),
-      limit: z.number().min(5).max(80).default(40),
+      sports: z
+        .array(z.enum(ALL_SPORT_KEYS))
+        .min(1)
+        .default(["football", "tennis", "basketball"])
+        .describe("Exact sport or mix of sports requested by the user. Never include unrequested sports."),
+      region: z.string().default(config.defaultRegion).describe("SportyBet region code (e.g., ng)"),
+      hoursAhead: z.number().min(1).max(72).default(36).describe("Lookahead window in hours from now"),
+      dateWAT: z.string().optional().describe("Optional WAT date filter: 'today', 'tomorrow', or 'YYYY-MM-DD'"),
+      includeCups: z.boolean().default(false).describe("Include domestic cups/trophies"),
+      bonusAware: z.boolean().default(true).describe("Score 1.20-1.32 bonus sweet-spot EV"),
+      limit: z.number().min(1).max(40).default(20).describe("Max ranked fixtures returned to avoid token bloat"),
     },
-    async ({ sport, region, hoursAhead, dateWAT, kickoffWindow, bonusAware, limit }) => {
+    async ({ sports, region, hoursAhead, dateWAT, includeCups, bonusAware, limit }) => {
       try {
-        const fixtures = await client.fetchUpcomingEvents(
-          sport as SportKey,
-          region as SportyRegion,
-          hoursAhead
-        );
+        const uniqueSports = Array.from(new Set(sports));
+        const targetDate = resolveTargetWatDate(dateWAT);
+        const effectiveHours = targetDate && hoursAhead < 36 ? 36 : hoursAhead;
 
         const nowMs = Date.now();
         const minStartMs = nowMs + 15 * 60 * 1000;
-        const maxStartMs = nowMs + hoursAhead * 60 * 60 * 1000;
+        const maxStartMs = nowMs + effectiveHours * 60 * 60 * 1000;
 
-        const filtered = fixtures.filter((f) => {
-          if (!f.eventId?.startsWith("sr:match:")) return false;
-          if (f.matchStatus.toLowerCase() !== "notstarted") return false;
+        const perSportResults = await Promise.all(
+          uniqueSports.map(async (sp) => {
+            const raw = await client.fetchUpcomingEvents(
+              sp as SportKey,
+              region as SportyRegion,
+              effectiveHours
+            );
+            return raw.map((f) => ({ ...f, _sport: sp }));
+          })
+        );
+
+        const allFixtures = perSportResults.flat();
+
+        const filtered = allFixtures.filter((f) => {
+          if (!f.eventId || !f.eventId.startsWith("sr:")) return false;
+          const statusNorm = (f.matchStatus || "").toLowerCase().replace(/[\s_-]+/g, "");
+          if (statusNorm !== "notstarted" && statusNorm !== "notstart") return false;
           if (f.startEpochMs < minStartMs || f.startEpochMs > maxStartMs) return false;
-
-          const leagueText = `${f.country} ${f.league}`.toLowerCase();
-          if (JUNK_LEAGUE_KEYWORDS.some((kw) => leagueText.includes(kw))) return false;
-
-          if (dateWAT && f.startDateWAT !== dateWAT) return false;
-          if (
-            kickoffWindow !== "all" &&
-            !matchesKickoffWindow(formatWAT(f.startEpochMs).hourWAT, kickoffWindow)
-          ) {
-            return false;
-          }
+          if (targetDate && getWatDateStr(f.startEpochMs) !== targetDate) return false;
+          if (f._sport !== "efootball" && isJunkLeague(f.league, includeCups)) return false;
           return true;
         });
 
-        if (filtered.length === 0) {
-          return {
-            content: [
-              {
-                type: "text",
-                text: `NO VALID PRE-MATCH FIXTURES FOUND on SportyBet (${region.toUpperCase()}) for ${sport} in the requested WAT window.`,
-              },
-            ],
-          };
+        const perSportCap = Math.max(12, Math.ceil(45 / uniqueSports.length));
+        const pool: typeof filtered = [];
+        for (const sp of uniqueSports) {
+          pool.push(...filtered.filter((f) => f._sport === sp).slice(0, perSportCap));
         }
 
-        const pool = filtered.slice(0, 50);
-        const formList: Array<FormSplits | null> = [];
+        const formMap = new Map<string, FormSplits | null>();
+        const footballPool = pool.filter((f) => f._sport === "football");
         const BATCH_SIZE = 10;
 
-        if (sport === "football") {
-          for (let i = 0; i < pool.length; i += BATCH_SIZE) {
-            const batch = pool.slice(i, i + BATCH_SIZE);
-            const batchRes = await Promise.all(
-              batch.map((f) => client.fetchMatchFormSplits(f.eventId))
-            );
-            formList.push(...batchRes);
-          }
+        for (let i = 0; i < footballPool.length; i += BATCH_SIZE) {
+          const batch = footballPool.slice(i, i + BATCH_SIZE);
+          const batchRes = await Promise.all(
+            batch.map((f) => client.fetchMatchFormSplits(f.eventId).catch(() => null))
+          );
+          batch.forEach((f, idx) => formMap.set(f.eventId, batchRes[idx]));
         }
 
         const ranked: Array<{ score: number; line: string }> = [];
 
-        for (let i = 0; i < pool.length; i++) {
-          const f = pool[i];
-          const stats = sport === "football" ? formList[i] : null;
+        for (const f of pool) {
+          const sp = f._sport;
+          const stats = sp === "football" ? formMap.get(f.eventId) ?? null : null;
+          const { o15Odds, marketSummary } = extractSecondarySummary(sp, f.markets || []);
 
-          let o15Odds: number | null = null;
-          let dc1xOdds: number | null = null;
-          let dcX2Odds: number | null = null;
+          let score = 0;
+          let evTag = "";
 
-          for (const m of f.markets || []) {
-            if (m.marketId === "18" && m.specifier === "total=1.5") {
-              const over = m.outcomes.find((o) => o.isActive && o.outcomeName === "Over");
-              if (over) o15Odds = over.odds;
-            }
-            if (m.marketId === "10") {
-              const o1x = m.outcomes.find((o) => o.isActive && o.outcomeName === "1X");
-              const ox2 = m.outcomes.find((o) => o.isActive && o.outcomeName === "X2");
-              if (o1x) dc1xOdds = o1x.odds;
-              if (ox2) dcX2Odds = ox2.odds;
-            }
+          if (sp === "football" && o15Odds && stats) {
+            const bonus = scoreBonusAdjustedEv(o15Odds, stats.combO15Pct / 100, bonusAware);
+            score = bonus.bonusEvPct;
+            evTag = ` | O1.5@${o15Odds} [${bonus.bonusTag} EV:${bonus.rawEvPct}%]`;
+          } else if (o15Odds) {
+            score = o15Odds >= 1.2 && o15Odds <= 1.32 ? 2 : 0.5;
+          } else if (marketSummary !== "SecondaryMarketsAvailable") {
+            score = 1;
           }
 
-          let score = -20;
-          let oddsTag = "";
           let formTag = stats
             ? `O1.5:${stats.combO15Pct}% (H:${stats.hO15}, A:${stats.aO15}) | Team0.5:${stats.combTeam05Pct}% (H:${stats.hScored}, A:${stats.aScored}) | EstGoals:${stats.estTotalGoals}`
             : "Form:VerifyViaMarkets";
 
-          if (o15Odds && stats) {
-            const bonus = scoreBonusAdjustedEv(o15Odds, stats.combO15Pct / 100, bonusAware);
-            score = bonus.bonusEvPct;
-            oddsTag = `O1.5:@${o15Odds} [${bonus.bonusTag} | EV:${bonus.rawEvPct}% | BonusEV:${bonus.bonusEvPct}%]`;
-          } else if (o15Odds) {
-            oddsTag = `O1.5:@${o15Odds}`;
-            score = o15Odds >= 1.2 && o15Odds <= 1.32 ? 2 : 0;
-          } else if (dc1xOdds || dcX2Odds) {
-            oddsTag = `DC: 1X@${dc1xOdds ?? "-"} / X2@${dcX2Odds ?? "-"}`;
-          }
-
+          const watStr = f.startTimeWAT || formatWAT(f.startEpochMs);
           const line =
-            `${f.startTimeWAT} | ${f.country} · ${f.league} | ${f.homeTeam} vs ${f.awayTeam} | ` +
-            `[SB:${f.eventId}] | ${oddsTag} | ${formTag}`;
+            `[${sp.toUpperCase()}] ${watStr} | ${f.country} · ${f.league} | ${f.homeTeam} vs ${f.awayTeam} | ` +
+            `[SB:${f.eventId}] | ${marketSummary}${evTag} | ${formTag}`;
+
           ranked.push({ score, line });
         }
 
@@ -176,9 +211,9 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
             {
               type: "text",
               text:
-                `VERIFIED SPORTYBET ${region.toUpperCase()} SLATE ` +
-                `(Found ${filtered.length} valid fixtures, analyzed ${pool.length}, top ${top.length}):\n` +
-                top.map((r) => r.line).join("\n"),
+                `VERIFIED SPORTYBET ${region.toUpperCase()} SLATE [${uniqueSports.join("+")}] ` +
+                `(Found ${filtered.length} valid pre-match fixtures, analyzed ${pool.length}, showing top ${top.length}):\n` +
+                (top.length ? top.map((r) => r.line).join("\n") : "No matching pre-match fixtures in window."),
             },
           ],
         };

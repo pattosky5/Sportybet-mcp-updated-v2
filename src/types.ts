@@ -1,6 +1,6 @@
 import { SportyRegion } from "./config.js";
 
-export type SportKey = "football" | "basketball" | "tennis" | "table_tennis" | "efootball";
+export type SportKey = "football" | "basketball" | "tennis" | "table_tennis" | "ice_hockey" | "handball" | "volleyball" | "rugby" | "baseball" | "american_football" | "cricket" | "darts" | "mma" | "boxing" | "efootball";
 
 export interface SportyBetOutcome {
   outcomeId: string;
