@@ -90,6 +90,7 @@ function extractSecondarySummary(sport: string, markets: any[] = []) {
       }
     } else {
       const mName = String(m.marketName || "").toLowerCase();
+      if (sport === "basketball" && (mName.includes("overtime") || /\bot\b/.test(mName))) continue;
       if (
         (mName.includes("total") || mName.includes("handicap") || mName.includes("spread") ||
          mName.includes("set") || mName.includes("over/under") || mName.includes("double chance")) &&
@@ -153,7 +154,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           return true;
         });
 
-        const perSportCap = Math.max(12, Math.ceil(45 / uniqueSports.length));
+        const perSportCap = Math.max(12, Math.ceil(250 / uniqueSports.length));
         const pool: typeof filtered = [];
         for (const sp of uniqueSports) {
           pool.push(...filtered.filter((f) => f._sport === sp).slice(0, perSportCap));
@@ -200,7 +201,48 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
             `[${sp.toUpperCase()}] ${watStr} | ${f.country} · ${f.league} | ${f.homeTeam} vs ${f.awayTeam} | ` +
             `[SB:${f.eventId}] | ${marketSummary}${evTag} | ${formTag}`;
 
-          ranked.push({ score, line });
+          const parseRatioPct = (val: unknown): number => {
+          const str = String(val ?? "");
+          const m = str.match(/(\d+)\s*\/\s*(\d+)/);
+          if (m && Number(m[2]) > 0) return Math.round((Number(m[1]) / Number(m[2])) * 100);
+          const num = parseFloat(str);
+          return Number.isFinite(num) ? num : 0;
+        };
+
+        let tierBadge = "";
+        if (sp === "football") {
+          if (!stats || (stats.hSample ?? 0) < 5 || (stats.aSample ?? 0) < 5) continue;
+          const hConcedePct = parseRatioPct(stats.hConceded);
+          const aConcedePct = parseRatioPct(stats.aConceded);
+          const angles: Array<{ label: string; pct: number }> = [
+            { label: "CombO1.5", pct: stats.combO15Pct ?? 0 },
+            { label: "CombO2.5", pct: stats.combO25Pct ?? 0 },
+            { label: "CombTeamO0.5", pct: stats.combTeam05Pct ?? 0 },
+            { label: "HomeO1.5", pct: parseRatioPct(stats.hO15) },
+            { label: "AwayO1.5", pct: parseRatioPct(stats.aO15) },
+            { label: "HomeO2.5", pct: parseRatioPct(stats.hO25) },
+            { label: "AwayO2.5", pct: parseRatioPct(stats.aO25) },
+            { label: "HomeTeamO0.5", pct: parseRatioPct(stats.hScored) },
+            { label: "AwayTeamO0.5", pct: parseRatioPct(stats.aScored) },
+            { label: "HomeCS/Under", pct: stats.hConceded ? 100 - hConcedePct : 0 },
+            { label: "AwayCS/Under", pct: stats.aConceded ? 100 - aConcedePct : 0 },
+          ].filter((a) => a.pct >= 75).sort((a, b) => b.pct - a.pct);
+
+          if (angles.length === 0) continue;
+          const bestPct = angles[0].pct;
+          const topAngles = angles.slice(0, 3).map((a) => `${a.label}:${a.pct}%`).join(", ");
+          if (bestPct >= 80) {
+            tierBadge = `[TIER A | ${topAngles}] `;
+            score += 50 + angles.length * 5;
+          } else {
+            tierBadge = `[TIER B | ${topAngles}] `;
+            score += 25 + angles.length * 3;
+          }
+        } else {
+          if (score < 1.5 && marketSummary === "SecondaryMarketsAvailable") continue;
+          tierBadge = "[TIER B] ";
+        }
+        ranked.push({ score, line: tierBadge + line });
         }
 
         ranked.sort((a, b) => b.score - a.score);
