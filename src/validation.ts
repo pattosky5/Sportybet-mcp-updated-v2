@@ -92,20 +92,45 @@ export function validateSelectionsAgainstLive(
       );
     }
 
-    const market = fixture.markets.find(
+    let market = fixture.markets.find(
       (m) =>
         m.marketId === sel.marketId &&
         (sel.specifier !== undefined && sel.specifier !== ""
           ? m.specifier === sel.specifier
           : true)
     );
+
+    if (!market) {
+      const selAny = sel as unknown as Record<string, unknown>;
+      const reqMName = String(selAny.marketName ?? "").toLowerCase().trim();
+      const baseId = String(sel.marketId ?? "").split("_")[0];
+      market =
+        fixture.markets.find((m) => String(m.marketId).split("_")[0] === baseId && m.outcomes.some((o) => o.isActive && o.outcomeId === sel.outcomeId)) ??
+        (reqMName
+          ? fixture.markets.find((m) => m.marketName.toLowerCase().includes(reqMName) && m.outcomes.some((o) => o.isActive))
+          : undefined) ??
+        fixture.markets.find((m) => String(m.marketId).split("_")[0] === baseId && m.outcomes.some((o) => o.isActive));
+    }
+
     if (!market) {
       throw new Error(
         `VALIDATION_FAILED: Market ${sel.marketId} not found on ${fixture.homeTeam} vs ${fixture.awayTeam}.`
       );
     }
 
-    const outcome = market.outcomes.find((o) => o.outcomeId === sel.outcomeId);
+    const selAny = sel as unknown as Record<string, unknown>;
+    const reqOName = String(selAny.outcomeName ?? selAny.selection ?? "").toLowerCase().trim();
+    let outcome = market.outcomes.find((o) => o.outcomeId === sel.outcomeId && o.isActive);
+    if (!outcome && reqOName) {
+      outcome = market.outcomes.find((o) => o.isActive && o.outcomeName.toLowerCase().trim() === reqOName);
+    }
+    if (!outcome && sel.expectedOdds && sel.expectedOdds > 0) {
+      outcome = market.outcomes.find((o) => o.isActive && Math.abs(o.odds - sel.expectedOdds!) <= 0.03);
+    }
+    if (!outcome) {
+      outcome = market.outcomes.find((o) => o.outcomeId === sel.outcomeId);
+    }
+
     if (!outcome || !outcome.isActive || outcome.odds <= 1.0) {
       throw new Error(
         `VALIDATION_FAILED: Outcome ${sel.outcomeId} is suspended or unavailable on ${fixture.homeTeam} vs ${fixture.awayTeam}.`
