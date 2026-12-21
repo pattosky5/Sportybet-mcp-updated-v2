@@ -16,7 +16,7 @@ const RegionSchema = z
   .describe("SportyBet country domain (ng, gh, ke, zm, tz)");
 
 const SportSchema = z
-  .enum(["football", "basketball", "tennis", "table_tennis", "efootball"])
+  .enum(["football", "basketball", "tennis", "table_tennis", "efootball", "handball", "ice_hockey", "volleyball", "baseball", "rugby", "cricket", "darts", "snooker", "badminton", "futsal", "american_football", "boxing", "mma"])
   .default("football");
 
 function matchesKickoffWindow(hourWAT: number, window?: string): boolean {
@@ -527,7 +527,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
         .max(15)
         .describe("List of SportyBet event IDs (e.g. [\"sr:match:12345\"]) to analyze in batch."),
       sport: z
-        .enum(["football", "basketball", "tennis", "table_tennis", "efootball"])
+        .enum(["football", "basketball", "tennis", "table_tennis", "efootball", "handball", "ice_hockey", "volleyball", "baseball", "rugby", "cricket", "darts", "snooker", "badminton", "futsal", "american_football", "boxing", "mma"])
         .optional()
         .default("football")
         .describe("Sport key for the fixtures."),
