@@ -53,6 +53,23 @@ async function startHttp(): Promise<void> {
     });
   });
 
+  app.get("/api/slate", async (req: Request, res: Response) => {
+    try {
+      const sport = (String(req.query.sport || "football") as any);
+      const hours = Math.min(Math.max(Number(req.query.hours || 36), 1), 168);
+      const fixtures = await sharedClient.fetchUpcomingEvents(sport, "ng", hours);
+      const events = fixtures.map((f) => ({
+        id: f.eventId,
+        h: f.homeTeam,
+        a: f.awayTeam,
+        ts: f.startEpochMs,
+      }));
+      res.status(200).json({ count: events.length, events });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || String(err) });
+    }
+  });
+
   // Streamable HTTP MCP endpoint
   app.all("/mcp", async (req: Request, res: Response) => {
     res.setHeader("Cache-Control", "no-cache, no-transform");
