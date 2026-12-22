@@ -119,7 +119,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
       dateWAT: z.string().optional().describe("Optional WAT date filter: 'today', 'tomorrow', or 'YYYY-MM-DD'"),
       includeCups: z.boolean().default(false).describe("Include domestic cups/trophies"),
       bonusAware: z.boolean().default(true).describe("Score 1.20-1.32 bonus sweet-spot EV"),
-      limit: z.number().min(1).max(40).default(20).describe("Max ranked fixtures returned to avoid token bloat"),
+      limit: z.number().min(1).max(100).default(20).describe("Max ranked fixtures returned to avoid token bloat"),
     },
     async ({ sports, region, hoursAhead, dateWAT, includeCups, bonusAware, limit }) => {
       try {
