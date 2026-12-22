@@ -154,7 +154,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           return true;
         });
 
-        const perSportCap = Math.max(12, Math.ceil(250 / uniqueSports.length));
+        const perSportCap = Math.max(12, Math.ceil(400 / uniqueSports.length));
         const pool: typeof filtered = [];
         for (const sp of uniqueSports) {
           pool.push(...filtered.filter((f) => f._sport === sp).slice(0, perSportCap));
