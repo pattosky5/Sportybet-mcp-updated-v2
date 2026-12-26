@@ -1,3 +1,4 @@
+import { getOddMovementBadge, getBasketballPaceBadge, getMatchImportanceBadge } from "./enrichment.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { FormSplits, SportyBetClient } from "./client.js";
@@ -161,7 +162,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
         }
 
         const formMap = new Map<string, FormSplits | null>();
-        const footballPool = pool.filter((f) => f._sport === "football");
+        const footballPool = pool.filter((f) => f._sport === "football" || f._sport === "basketball");
         const BATCH_SIZE = 10;
 
         for (let i = 0; i < footballPool.length; i += BATCH_SIZE) {
@@ -172,11 +173,30 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           batch.forEach((f, idx) => formMap.set(f.eventId, batchRes[idx]));
         }
 
-        const ranked: Array<{ score: number; line: string }> = [];
+        
+    const leagueTotalsMap = new Map<string, number[]>();
+    const getMedian = (arr: number[]) => {
+      if (!arr.length) return 0;
+      const s = [...arr].sort((a, b) => a - b);
+      const m = Math.floor(s.length / 2);
+      return s.length % 2 !== 0 ? s[m] : (s[m - 1] + s[m]) / 2;
+    };
+    for (const f of pool) {
+      if (f._sport === "basketball") {
+        const st: any = formMap.get(f.eventId);
+        if (st?.hMatchTotals?.length >= 3 && st?.aMatchTotals?.length >= 3) {
+          const lg = f.league || "Unknown";
+          const arr = leagueTotalsMap.get(lg) || [];
+          arr.push(getMedian(st.hMatchTotals), getMedian(st.aMatchTotals));
+          leagueTotalsMap.set(lg, arr);
+        }
+      }
+    }
+    const ranked: Array<{ score: number; line: string }> = [];
 
         for (const f of pool) {
           const sp = f._sport;
-          const stats = sp === "football" ? formMap.get(f.eventId) ?? null : null;
+          const stats: any = (sp === "football" || sp === "basketball") ? formMap.get(f.eventId) ?? null : null;
           const { o15Odds, marketSummary } = extractSecondarySummary(sp, f.markets || []);
 
           let score = 0;
@@ -242,7 +262,17 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           if (score < 1.5 && marketSummary === "SecondaryMarketsAvailable") continue;
           tierBadge = "[TIER B] ";
         }
-        ranked.push({ score, line: tierBadge + line });
+        
+      const primaryMarket = (f.markets || []).find((m: any) => Array.isArray(m.outcomes) && m.outcomes.length >= 2);
+      const currOdds = primaryMarket ? primaryMarket.outcomes.map((o: any) => Number(o.odds)).filter((n: number) => !isNaN(n)) : [];
+      const oddMove = getOddMovementBadge(f.eventId, currOdds);
+      const imp = getMatchImportanceBadge(f.league || "");
+      const pace = sp === "basketball"
+        ? getBasketballPaceBadge(f.league || "", stats?.hMatchTotals || [], stats?.aMatchTotals || [], leagueTotalsMap.get(f.league || "") || [])
+        : { badge: "", bonusScore: 0 };
+      score += oddMove.bonusScore + imp.bonusScore + pace.bonusScore;
+      const extraBadges = [oddMove.badge, pace.badge, imp.badge].filter(Boolean).join(" ");
+      ranked.push({ score, line: `${tierBadge}${extraBadges ? extraBadges + " " : ""}${line}` });
         }
 
         ranked.sort((a, b) => b.score - a.score);

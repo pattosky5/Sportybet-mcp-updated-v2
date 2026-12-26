@@ -1,3 +1,22 @@
+
+async function fetchWithRetry(url: string, init?: RequestInit, retries = 3): Promise<Response> {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < retries; attempt++) {
+    try {
+      return await fetch(url, init);
+    } catch (err: any) {
+      lastErr = err;
+      const msg = String(err?.message ?? err).toLowerCase();
+      if (attempt < retries - 1 && (msg.includes("fetch failed") || msg.includes("reset") || msg.includes("timeout") || msg.includes("socket"))) {
+        await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 import { config, DEFAULT_MARKET_IDS, SPORT_IDS, SportyRegion } from "./config.js";
 import { log } from "./logger.js";
 import { normalizeFixtures, normalizeSingleEvent } from "./normalizers.js";
@@ -22,6 +41,8 @@ export interface FormSplits {
   combTeam05Pct: number;
   hConceded: string;
   aConceded: string;
+  hMatchTotals: number[];
+  aMatchTotals: number[];
   estTotalGoals: number;
 }
 
@@ -144,7 +165,7 @@ export class SportyBetClient {
         const timeout = setTimeout(() => controller.abort(), config.timeoutMs);
 
         try {
-          const res = await fetch(url, {
+          const res = await fetchWithRetry(url, {
             method: "GET",
             headers: this.getHeaders(region),
             signal: controller.signal,
@@ -297,7 +318,7 @@ export class SportyBetClient {
     const timer = setTimeout(() => controller.abort(), 5000);
 
     try {
-      const res = await fetch(url, {
+      const res = await fetchWithRetry(url, {
         headers: {
           Accept: "application/json",
           "User-Agent":
@@ -325,12 +346,13 @@ export class SportyBetClient {
       }
 
       const analyzeSide = (matches: any[], targetTeamId: number) => {
-        let valid = 0, o15 = 0, o25 = 0, scored = 0, conceded = 0, totalGoalsFor = 0;
+        let valid = 0, o15 = 0, o25 = 0, scored = 0, conceded = 0, totalGoalsFor = 0; const matchTotals: number[] = [];
         for (const m of matches) {
           const hGoals = m?.result?.home;
           const aGoals = m?.result?.away;
           if (typeof hGoals !== "number" || typeof aGoals !== "number") continue;
           valid++;
+          matchTotals.push(hGoals + aGoals);
           if (hGoals + aGoals >= 2) o15++;
           if (hGoals + aGoals >= 3) o25++;
           const wasHome = m?.teams?.home?._id === targetTeamId;
@@ -340,7 +362,7 @@ export class SportyBetClient {
           if (gf >= 1) scored++;
           if (ga >= 1) conceded++;
         }
-        return { valid, o15, o25, scored, conceded, totalGoalsFor };
+        return { valid, o15, o25, scored, conceded, totalGoalsFor, matchTotals };
       };
 
       const h = analyzeSide(homeLast, homeTeamId);
@@ -361,7 +383,9 @@ export class SportyBetClient {
         combTeam05Pct: Number((((h.scored / h.valid + a.scored / a.valid) / 2) * 100).toFixed(1)),
         hConceded: `${h.conceded}/${h.valid}`,
         aConceded: `${a.conceded}/${a.valid}`,
-        estTotalGoals: Number((h.totalGoalsFor / h.valid + a.totalGoalsFor / a.valid).toFixed(2)),
+        hMatchTotals: h.matchTotals,
+      aMatchTotals: a.matchTotals,
+      estTotalGoals: Number((h.totalGoalsFor / h.valid + a.totalGoalsFor / a.valid).toFixed(2)),
       };
 
       this.setCache(cacheKey, result);
@@ -409,7 +433,7 @@ export class SportyBetClient {
       const sanitized = this.sanitizeShareSelections(selections);
       const body = JSON.stringify({ selections: sanitized });
 
-      const res = await fetch(url, {
+      const res = await fetchWithRetry(url, {
         method: "POST",
         headers: this.getHeaders(region),
         body,

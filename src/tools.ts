@@ -1,3 +1,15 @@
+
+async function mapInChunks<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out: R[] = [];
+  for (let i = 0; i < items.length; i += size) {
+    const chunk = items.slice(i, i + size);
+    const res = await Promise.all(chunk.map(fn));
+    out.push(...res);
+    if (i + size < items.length) await new Promise((r) => setTimeout(r, 250));
+  }
+  return out;
+}
+
 import { registerScannerTools } from "./scanner.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -328,8 +340,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           new Map(selections.map((s) => [s.eventId, s.sport ?? "football"])).entries()
         );
 
-        const eventResults = await Promise.all(
-          uniqueEvents.map(([eventId, sport]) =>
+        const eventResults = await mapInChunks(uniqueEvents, 4, (([eventId, sport]) =>
             client.fetchEventDetails(eventId, sport as SportKey, region as SportyRegion)
           )
         );

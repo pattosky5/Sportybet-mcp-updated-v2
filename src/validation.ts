@@ -1,3 +1,11 @@
+
+function normSpec(s?: string): string {
+  if (!s) return "";
+  const clean = String(s).trim().toLowerCase();
+  if (/^[+-]?\d+(\.\d+)?$/.test(clean)) return "total=" + clean;
+  return clean;
+}
+
 import {
   BetSelectionInput,
   BonusBreakdown,
@@ -100,6 +108,22 @@ export function validateSelectionsAgainstLive(
           : true)
     );
 
+    if (!market) {
+      const fbSel = sel as unknown as Record<string, unknown>;
+      const fbOName = String(fbSel.outcomeName ?? fbSel.selection ?? "").toLowerCase().trim();
+      const reqSpec = normSpec(sel.specifier);
+      if (reqSpec) {
+        market = fixture.markets.find((m) =>
+          normSpec(m.specifier) === reqSpec &&
+          m.outcomes.some((o) => o.isActive && (o.outcomeId === sel.outcomeId || (fbOName && o.outcomeName.toLowerCase().trim() === fbOName)))
+        );
+      }
+      if (!market && fbOName) {
+        market = fixture.markets.find((m) =>
+          m.outcomes.some((o) => o.isActive && o.outcomeName.toLowerCase().trim() === fbOName)
+        );
+      }
+    }
     if (!market) {
       const selAny = sel as unknown as Record<string, unknown>;
       const reqMName = String(selAny.marketName ?? "").toLowerCase().trim();
