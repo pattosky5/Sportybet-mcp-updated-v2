@@ -242,20 +242,32 @@ export class SportyBetClient {
     const marketId = DEFAULT_MARKET_IDS[sport] ?? "1,18,10";
     const timeBucket = Math.floor(Date.now() / 30000) * 30000;
 
-    const params = new URLSearchParams({
-      sportId,
-      marketId,
-      pageSize: "100",
-      pageNum: "1",
-      todayGames: "false",
-      timeline: String(Math.min(timelineHours, 720)),
-      _t: String(timeBucket),
-    });
-
-    const url = `${config.baseUrl}/api/${region}/factsCenter/pcUpcomingEvents?${params}`;
-    const cacheKey = `upcoming:${region}:${sport}:${timelineHours}`;
-    const raw = await this.getJson(url, region, cacheKey);
-    return normalizeFixtures(raw, sport, region);
+    const allFixtures: SportyBetFixture[] = [];
+    const seenIds = new Set<string>();
+    for (let page = 1; page <= 15; page++) {
+      const params = new URLSearchParams({
+        sportId,
+        marketId,
+        pageSize: "100",
+        pageNum: String(page),
+        todayGames: "false",
+        timeline: String(Math.min(timelineHours, 720)),
+        _t: String(timeBucket),
+      });
+      const url = `${config.baseUrl}/api/${region}/factsCenter/pcUpcomingEvents?${params}`;
+      const cacheKey = `upcoming:${region}:${sport}:${timelineHours}:p${page}`;
+      const raw = await this.getJson(url, region, cacheKey);
+      const batch = normalizeFixtures(raw, sport, region);
+      if (!batch || batch.length === 0) break;
+      for (const item of batch) {
+        if (item.eventId && !seenIds.has(item.eventId)) {
+          seenIds.add(item.eventId);
+          allFixtures.push(item);
+        }
+      }
+      if (batch.length < 100) break;
+    }
+    return allFixtures;
   }
 
   async fetchEventDetails(

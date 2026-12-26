@@ -116,11 +116,11 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
         .default(["football", "tennis", "basketball"])
         .describe("Exact sport or mix of sports requested by the user. Never include unrequested sports."),
       region: z.string().default(config.defaultRegion).describe("SportyBet region code (e.g., ng)"),
-      hoursAhead: z.number().min(1).max(72).default(36).describe("Lookahead window in hours from now"),
+      hoursAhead: z.number().min(1).max(720).default(168).describe("Lookahead window in hours from now"),
       dateWAT: z.string().optional().describe("Optional WAT date filter: 'today', 'tomorrow', or 'YYYY-MM-DD'"),
       includeCups: z.boolean().default(false).describe("Include domestic cups/trophies"),
       bonusAware: z.boolean().default(true).describe("Score 1.20-1.32 bonus sweet-spot EV"),
-      limit: z.number().min(1).max(100).default(20).describe("Max ranked fixtures returned to avoid token bloat"),
+      limit: z.number().min(1).max(250).default(50).describe("Max ranked fixtures returned to avoid token bloat"),
     },
     async ({ sports, region, hoursAhead, dateWAT, includeCups, bonusAware, limit }) => {
       try {
@@ -151,11 +151,11 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           if (statusNorm !== "notstarted" && statusNorm !== "notstart") return false;
           if (f.startEpochMs < minStartMs || f.startEpochMs > maxStartMs) return false;
           if (targetDate && getWatDateStr(f.startEpochMs) !== targetDate) return false;
-          if (f._sport !== "efootball" && isJunkLeague(f.league, includeCups)) return false;
+          // all leagues enabled
           return true;
         });
 
-        const perSportCap = Math.max(12, Math.ceil(400 / uniqueSports.length));
+        const perSportCap = Math.max(12, Math.ceil(2000 / uniqueSports.length));
         const pool: typeof filtered = [];
         for (const sp of uniqueSports) {
           pool.push(...filtered.filter((f) => f._sport === sp).slice(0, perSportCap));
