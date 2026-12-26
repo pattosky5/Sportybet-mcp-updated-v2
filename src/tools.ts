@@ -303,7 +303,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
     "sportybet_calculate_combined_odds",
     "Calculate combined accumulator odds and estimated SportyBet multi-bet win bonus percentage.",
     {
-      odds: z.array(z.number().min(1.01)).min(1).max(40),
+      odds: z.array(z.number().min(1.01)).min(1).max(50),
     },
     async ({ odds }) => {
       const breakdown = calculateSportyBonus(odds);
@@ -332,7 +332,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           })
         )
         .min(1)
-        .max(40),
+        .max(50),
     },
     async ({ region, maxSlippagePercent, selections }) => {
       try {
