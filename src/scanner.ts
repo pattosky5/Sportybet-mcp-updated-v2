@@ -173,7 +173,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
         .default(["football", "tennis", "basketball"])
         .describe("Exact sport or mix of sports requested by the user. Never include unrequested sports."),
       region: z.string().default(config.defaultRegion).describe("SportyBet region code (e.g., ng)"),
-      hoursAhead: z.number().min(1).max(720).default(168).describe("Lookahead window in hours from now"),
+      hoursAhead: z.number().min(1).max(720).default(120).describe("Lookahead window in hours from now"),
       dateWAT: z.string().optional().describe("Optional WAT date filter: 'today', 'tomorrow', or 'YYYY-MM-DD'"),
       includeCups: z.boolean().default(false).describe("Include domestic cups/trophies"),
       bonusAware: z.boolean().default(true).describe("Score 1.20-1.32 bonus sweet-spot EV"),
@@ -183,7 +183,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
       try {
         const uniqueSports = Array.from(new Set(sports));
         const targetDate = resolveTargetWatDate(dateWAT);
-        const effectiveHours = targetDate && hoursAhead < 36 ? 36 : hoursAhead;
+        const effectiveHours = Math.min(targetDate && hoursAhead < 36 ? 36 : hoursAhead, 120);
 
         const nowMs = Date.now();
         const minStartMs = nowMs + 15 * 60 * 1000;

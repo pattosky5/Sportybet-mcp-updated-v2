@@ -251,7 +251,7 @@ export class SportyBetClient {
         pageSize: "100",
         pageNum: String(page),
         todayGames: "false",
-        timeline: String(Math.min(timelineHours, 720)),
+        timeline: String(Math.min(timelineHours, 120)),
         _t: String(timeBucket),
       });
       const url = `${config.baseUrl}/api/${region}/factsCenter/pcUpcomingEvents?${params}`;
