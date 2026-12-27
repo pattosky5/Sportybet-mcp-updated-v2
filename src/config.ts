@@ -9,7 +9,7 @@ export const SPORT_IDS: Record<string, string> = {
 };
 
 export const DEFAULT_MARKET_IDS: Record<string, string> = {
-  football: "1,18,10,29,11,26,36,14,60100", basketball: "219,223,225",
+  football: "1,18,10,29,11,26,36,14,60100", basketball: "219,223,225,68",
   baseball: "251,256,258", ice_hockey: "1,18,10,29,11", tennis: "186,187,188",
   handball: "1,18,10,16", boxing: "186,187", rugby: "1,18,10,16",
   american_football: "219,223,225", table_tennis: "186,187", cricket: "340,342",
