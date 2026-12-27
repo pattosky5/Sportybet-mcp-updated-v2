@@ -142,10 +142,11 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
 
         const formMap = new Map<string, FormSplits | null>();
         const extStatsMap = new Map<string, Awaited<ReturnType<typeof fetchMatchupStats>>>();
-        const BATCH_SIZE = 10;
+        const BATCH_SIZE = 6;
 
-        for (let i = 0; i < pool.length; i += BATCH_SIZE) {
-          const batch = pool.slice(i, i + BATCH_SIZE);
+        const statsPool = pool.slice(0, 36);
+        for (let i = 0; i < statsPool.length; i += BATCH_SIZE) {
+          const batch = statsPool.slice(i, i + BATCH_SIZE);
           const [batchSplits, batchExt] = await Promise.all([
             Promise.all(batch.map((f) => client.fetchMatchFormSplits(f.eventId).catch(() => null))),
             Promise.all(

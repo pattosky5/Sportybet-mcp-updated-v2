@@ -429,7 +429,7 @@ export class SportyBetClient {
         aAwayAvgTot: a.awayValid > 0 ? Number((a.awayTotSum / a.awayValid).toFixed(1)) : undefined,
         hRecentScores: h.recentScores,
         aRecentScores: a.recentScores,
-        ...(await (async () => {
+        ...(() => {
           let vsList: any[] = Array.isArray(doc?.versus)
             ? doc.versus
             : Array.isArray(doc?.h2h)
@@ -464,7 +464,7 @@ export class SportyBetClient {
             homeRestDays: getRest(homeLast),
             awayRestDays: getRest(awayLast),
           };
-        })()),
+        })(),
       };
 
       this.setCache(cacheKey, result);

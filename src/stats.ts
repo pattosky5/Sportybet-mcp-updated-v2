@@ -4,6 +4,7 @@ export interface TeamMatchupStats {
   l5Form?: number;
   l10Form?: number;
   h2hEdge?: number;
+  h2hSummary?: string;
   pace?: number;
   injuries: string[];
   homeRestDays?: number;
@@ -91,6 +92,7 @@ export async function fetchMatchupStats(
                 if (hs > as) hw++; else if (as > hs) aw++;
               }
               stats.h2hEdge = Number(((hw - aw) / Math.min(h2hGames.length, 5)).toFixed(2));
+              stats.h2hSummary = `${hw}W-${aw}L (avg ${(tot / Math.min(h2hGames.length, 5)).toFixed(1)})`;
             }
           }
         } catch {}

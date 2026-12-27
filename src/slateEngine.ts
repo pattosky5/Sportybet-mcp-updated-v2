@@ -285,12 +285,12 @@ export function scoreMarketWithStats(
     const alignedH2h = isAwayPick ? -h2hEdge : h2hEdge;
     if (alignedH2h >= 0.4) {
       score += 8;
-      reasons.push(`H2H edge: ${nativeSplits?.h2hSummary ?? `${Math.round(alignedH2h * 100)}%`}`);
+      reasons.push(`H2H edge: ${(nativeSplits?.h2hSummary ?? externalStats.h2hSummary) ?? `${Math.round(alignedH2h * 100)}%`}`);
     } else if (alignedH2h <= -0.4) {
       score -= 6;
-      reasons.push(`Unfavorable H2H: ${nativeSplits?.h2hSummary ?? `${Math.round(alignedH2h * 100)}%`}`);
-    } else if (nativeSplits?.h2hSummary) {
-      reasons.push(`H2H: ${nativeSplits.h2hSummary}`);
+      reasons.push(`Unfavorable H2H: ${(nativeSplits?.h2hSummary ?? externalStats.h2hSummary) ?? `${Math.round(alignedH2h * 100)}%`}`);
+    } else if ((nativeSplits?.h2hSummary ?? externalStats.h2hSummary)) {
+      reasons.push(`H2H: ${(nativeSplits?.h2hSummary ?? externalStats.h2hSummary)}`);
     }
   }
 
