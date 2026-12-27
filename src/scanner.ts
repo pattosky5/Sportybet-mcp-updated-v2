@@ -137,7 +137,8 @@ function extractPropsAndProbs(markets: any[]): string {
   return found.join(" | ");
 }
 
-function buildStatsAndProbsTag(sport: string, stats: any, o15Odds: number | null, leagueMed: number): string {
+function buildStatsAndProbsTag(sport: string, stats: any, o15Odds: number | null, leagueMed: number, venue?: string): string {
+  const venuePrefix = venue ? `Venue:${venue} | ` : "";
   const chunks: string[] = [];
   if (sport === "football" && stats) {
     const modelProb = Number(stats.combO15Pct || 0);
@@ -147,8 +148,9 @@ function buildStatsAndProbsTag(sport: string, stats: any, o15Odds: number | null
       const edge = modelProb - imp;
       probStr += ` | ImpO1.5:${imp.toFixed(1)}% | Edge:${edge >= 0 ? "+" : ""}${edge.toFixed(1)}%`;
     }
-    chunks.push(`Stats[H01.5:${stats.h015} A01.5:${stats.a015} EstG:${stats.estTotalGoals} | ${probStr}]`);
-  } else if (sport === "basketball" && stats) {
+    const histStr = (stats.hRecentScores?.length || stats.aRecentScores?.length) ? ` | H_Last5:[${(stats.hRecentScores || []).join(",")}] A_Last5:[${(stats.aRecentScores || []).join(",")}]` : "";
+    chunks.push(`${venuePrefix}Stats[H01.5:${stats.h015} A01.5:${stats.a015} | VenueSplits(H@H:${stats.hHomeO15 || "N/A"} A@A:${stats.aAwayO15 || "N/A"}) EstG:${stats.estTotalGoals} | ${probStr}${histStr}]`);
+  } else if (stats) {
     const hArr: number[] = Array.isArray(stats.hMatchTotals) ? stats.hMatchTotals : [];
     const aArr: number[] = Array.isArray(stats.aMatchTotals) ? stats.aMatchTotals : [];
     if (hArr.length && aArr.length) {
@@ -156,7 +158,9 @@ function buildStatsAndProbsTag(sport: string, stats: any, o15Odds: number | null
       const aAvg = aArr.reduce((a, b) => a + b, 0) / aArr.length;
       const proj = (hAvg + aAvg) / 2;
       const diff = leagueMed > 0 ? proj - leagueMed : 0;
-      chunks.push(`Stats[HAvg:${hAvg.toFixed(1)} AAvg:${aAvg.toFixed(1)} ProjTot:${proj.toFixed(1)}${leagueMed > 0 ? `(${diff >= 0 ? "+" : ""}${diff.toFixed(1)} vs Med)` : ""}]`);
+      const vTot = (stats.hHomeAvgTot || stats.aAwayAvgTot) ? ` | VenueAvg(H@H:${stats.hHomeAvgTot ?? "N/A"} A@A:${stats.aAwayAvgTot ?? "N/A"})` : "";
+      const histStr = (stats.hRecentScores?.length || stats.aRecentScores?.length) ? ` | H_Last5:[${(stats.hRecentScores || []).join(",")}] A_Last5:[${(stats.aRecentScores || []).join(",")}]` : "";
+      chunks.push(`${venuePrefix}Stats[HAvg:${hAvg.toFixed(1)} AAvg:${aAvg.toFixed(1)} ProjTot:${proj.toFixed(1)}${leagueMed > 0 ? `(${diff >= 0 ? "+" : ""}${diff.toFixed(1)} vs Med)` : ""}${vTot}${histStr}]`);
     }
   }
   return chunks.join(" ");
@@ -219,7 +223,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
         }
 
         const formMap = new Map<string, FormSplits | null>();
-        const footballPool = pool.filter((f) => f._sport === "football" || f._sport === "basketball");
+        const footballPool = pool;
         const BATCH_SIZE = 10;
 
         for (let i = 0; i < footballPool.length; i += BATCH_SIZE) {
@@ -330,7 +334,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
       score += oddMove.bonusScore + imp.bonusScore + pace.bonusScore;
       const extraBadges = [oddMove.badge, pace.badge, imp.badge].filter(Boolean).join(" ");
       const medVal = sp === "basketball" ? getMedian(leagueTotalsMap.get(f.league || "") || []) : 0;
-      const statsProbTag = buildStatsAndProbsTag(sp, stats, o15Odds, medVal);
+      const statsProbTag = buildStatsAndProbsTag(sp, stats, o15Odds, medVal, (f as any).venue);
       const inlineProps = extractPropsAndProbs(f.markets || []);
       const fullLine = `${tierBadge}${extraBadges ? extraBadges + " " : ""}${line}${statsProbTag ? " | " + statsProbTag : ""}${inlineProps ? " | Props[" + inlineProps + "]" : ""}`;
       ranked.push({ score, line: fullLine, eventId: f.eventId, sport: sp, hasProps: Boolean(inlineProps) } as any);

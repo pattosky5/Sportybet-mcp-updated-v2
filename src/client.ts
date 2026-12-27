@@ -44,6 +44,12 @@ export interface FormSplits {
   hMatchTotals: number[];
   aMatchTotals: number[];
   estTotalGoals: number;
+  hHomeO15?: string;
+  aAwayO15?: string;
+  hHomeAvgTot?: number;
+  aAwayAvgTot?: number;
+  hRecentScores?: string[];
+  aRecentScores?: string[];
 }
 
 export interface ShareSelectionInput {
@@ -358,7 +364,10 @@ export class SportyBetClient {
       }
 
       const analyzeSide = (matches: any[], targetTeamId: number) => {
-        let valid = 0, o15 = 0, o25 = 0, scored = 0, conceded = 0, totalGoalsFor = 0; const matchTotals: number[] = [];
+        let valid = 0, o15 = 0, o25 = 0, scored = 0, conceded = 0, totalGoalsFor = 0; let homeValid = 0, homeO15 = 0, homeTotSum = 0;
+        let awayValid = 0, awayO15 = 0, awayTotSum = 0;
+        const matchTotals: number[] = [];
+        const recentScores: string[] = [];
         for (const m of matches) {
           const hGoals = m?.result?.home;
           const aGoals = m?.result?.away;
@@ -368,18 +377,29 @@ export class SportyBetClient {
           if (hGoals + aGoals >= 2) o15++;
           if (hGoals + aGoals >= 3) o25++;
           const wasHome = m?.teams?.home?._id === targetTeamId;
+          const tot = hGoals + aGoals;
+          if (recentScores.length < 5) recentScores.push(`${hGoals}-${aGoals}(${wasHome ? "H" : "A"})`);
+          if (wasHome) {
+            homeValid++;
+            homeTotSum += tot;
+            if (tot >= 2) homeO15++;
+          } else {
+            awayValid++;
+            awayTotSum += tot;
+            if (tot >= 2) awayO15++;
+          }
           const gf = wasHome ? hGoals : aGoals;
           const ga = wasHome ? aGoals : hGoals;
           totalGoalsFor += gf;
           if (gf >= 1) scored++;
           if (ga >= 1) conceded++;
         }
-        return { valid, o15, o25, scored, conceded, totalGoalsFor, matchTotals };
+        return { valid, o15, o25, scored, conceded, totalGoalsFor, matchTotals, homeValid, homeO15, homeTotSum, awayValid, awayO15, awayTotSum, recentScores };
       };
 
       const h = analyzeSide(homeLast, homeTeamId);
       const a = analyzeSide(awayLast, awayTeamId);
-      if (h.valid < 5 || a.valid < 5) return null;
+      if (h.valid < 3 || a.valid < 3) return null;
 
       const result: FormSplits = {
         hSample: h.valid,
@@ -398,6 +418,12 @@ export class SportyBetClient {
         hMatchTotals: h.matchTotals,
       aMatchTotals: a.matchTotals,
       estTotalGoals: Number((h.totalGoalsFor / h.valid + a.totalGoalsFor / a.valid).toFixed(2)),
+        hHomeO15: h.homeValid > 0 ? `${h.homeO15}/${h.homeValid} (${Math.round((h.homeO15 / h.homeValid) * 100)}%)` : "N/A",
+        aAwayO15: a.awayValid > 0 ? `${a.awayO15}/${a.awayValid} (${Math.round((a.awayO15 / a.awayValid) * 100)}%)` : "N/A",
+        hHomeAvgTot: h.homeValid > 0 ? Number((h.homeTotSum / h.homeValid).toFixed(1)) : undefined,
+        aAwayAvgTot: a.awayValid > 0 ? Number((a.awayTotSum / a.awayValid).toFixed(1)) : undefined,
+        hRecentScores: h.recentScores,
+        aRecentScores: a.recentScores,
       };
 
       this.setCache(cacheKey, result);
