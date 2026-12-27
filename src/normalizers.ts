@@ -50,6 +50,7 @@ export function normalizeSingleEvent(
     startEpochMs,
     matchStatus: String(ev.matchStatus ?? "NotStarted"),
     score: ev.setScore || undefined,
+    venue: ev.venue?.name || ev.stadium || ev.venueName || undefined,
     markets,
   };
 }

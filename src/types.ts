@@ -30,6 +30,7 @@ export interface SportyBetFixture {
   startEpochMs: number;
   matchStatus: string;
   score?: string;
+  venue?: string;
   markets: SportyBetMarket[];
 }
 
