@@ -440,7 +440,7 @@ export class SportyBetClient {
           if (vsList.length === 0) {
             try {
               const vsUrl = url.replace(/stats_match_form.*/, `stats_team_versus/${homeTeamId}/${awayTeamId}`);
-              const vsRes = await fetch(vsUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(3000) });
+              const vsRes = await fetch(vsUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(1800) });
               if (vsRes.ok) {
                 const vsJson: any = await vsRes.json();
                 const vsDoc = vsJson?.doc?.[0]?.data;
