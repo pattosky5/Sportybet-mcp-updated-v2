@@ -41,7 +41,7 @@ function matchesKickoffWindow(hourWAT: number, window?: string): boolean {
 }
 
 function safeJson(obj: any, ..._args: any[]): string {
-  const MAX_CHARS = 12000;
+  const MAX_CHARS = 45000;
   let str = JSON.stringify(obj);
   if (str.length <= MAX_CHARS) return str;
   if (obj && typeof obj === "object") {
@@ -54,6 +54,14 @@ function safeJson(obj: any, ..._args: any[]): string {
           if (candidate.length <= MAX_CHARS) return candidate;
         }
       }
+    }
+  }
+  if (obj && typeof obj === "object" && Array.isArray(obj.analyzed) && obj.analyzed.length > 0 && Array.isArray(obj.analyzed[0]?.markets)) {
+    const single = { ...obj.analyzed[0], markets: [...obj.analyzed[0].markets] };
+    while (single.markets.length > 1) {
+      single.markets.pop();
+      const candidate = JSON.stringify({ ...obj, analyzed: [single], truncatedForTokenLimit: true, returnedCount: 1, returnedMarkets: single.markets.length });
+      if (candidate.length <= MAX_CHARS) return candidate;
     }
   }
   return JSON.stringify({ truncatedForTokenLimit: true, note: "Payload capped to keep context fast. Proceed directly to the next workflow step (markets, stats verification, and booking) using these returned items.", preview: str.slice(0, MAX_CHARS - 300) });

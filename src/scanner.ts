@@ -105,6 +105,63 @@ function extractSecondarySummary(sport: string, markets: any[] = []) {
   return { o15Odds, marketSummary: tags.slice(0, 5).join(" | ") || "SecondaryMarketsAvailable" };
 }
 
+function extractPropsAndProbs(markets: any[]): string {
+  if (!Array.isArray(markets) || markets.length === 0) return "";
+  const categories = [
+    { key: "Corners", patterns: ["corner"] },
+    { key: "Cards", patterns: ["card", "booking"] },
+    { key: "Fouls", patterns: ["foul"] },
+    { key: "ThrowIns", patterns: ["throw-in", "throw in", "throw_in", "throwin"] },
+  ];
+  const found: string[] = [];
+  for (const cat of categories) {
+    const matched = markets.filter((m) => {
+      const n = String(m.marketName || "").toLowerCase();
+      return cat.patterns.some((p) => n.includes(p)) && !n.includes("1st") && !n.includes("2nd") && !n.includes("half") && !n.includes("exact") && !n.includes("1x2") && !n.includes("handicap");
+    });
+    const target = matched[0] || markets.find((m) => cat.patterns.some((p) => String(m.marketName || "").toLowerCase().includes(p)));
+    if (!target || !Array.isArray(target.outcomes)) continue;
+    const active = target.outcomes
+      .map((o: any) => ({ name: String(o.outcomeName || ""), odds: Number(o.odds) }))
+      .filter((o: any) => Number.isFinite(o.odds) && o.odds > 1.01);
+    if (active.length === 0) continue;
+    const rawSum = active.reduce((acc: number, o: any) => acc + 1 / o.odds, 0);
+    const norm = active.length >= 2 && rawSum > 1 ? rawSum : 1;
+    const spec = target.specifier ? `(${target.specifier})` : "";
+    const parts = active.slice(0, 2).map((o: any) => {
+      const imp = (((1 / o.odds) / norm) * 100).toFixed(1);
+      return `${o.name}@${o.odds}(Imp:${imp}%)`;
+    });
+    found.push(`${cat.key}${spec}: ${parts.join("/")}`);
+  }
+  return found.join(" | ");
+}
+
+function buildStatsAndProbsTag(sport: string, stats: any, o15Odds: number | null, leagueMed: number): string {
+  const chunks: string[] = [];
+  if (sport === "football" && stats) {
+    const modelProb = Number(stats.combO15Pct || 0);
+    let probStr = `ModelO1.5:${modelProb.toFixed(1)}%`;
+    if (o15Odds && o15Odds > 1.01) {
+      const imp = (1 / o15Odds) * 100;
+      const edge = modelProb - imp;
+      probStr += ` | ImpO1.5:${imp.toFixed(1)}% | Edge:${edge >= 0 ? "+" : ""}${edge.toFixed(1)}%`;
+    }
+    chunks.push(`Stats[H01.5:${stats.h015} A01.5:${stats.a015} EstG:${stats.estTotalGoals} | ${probStr}]`);
+  } else if (sport === "basketball" && stats) {
+    const hArr: number[] = Array.isArray(stats.hMatchTotals) ? stats.hMatchTotals : [];
+    const aArr: number[] = Array.isArray(stats.aMatchTotals) ? stats.aMatchTotals : [];
+    if (hArr.length && aArr.length) {
+      const hAvg = hArr.reduce((a, b) => a + b, 0) / hArr.length;
+      const aAvg = aArr.reduce((a, b) => a + b, 0) / aArr.length;
+      const proj = (hAvg + aAvg) / 2;
+      const diff = leagueMed > 0 ? proj - leagueMed : 0;
+      chunks.push(`Stats[HAvg:${hAvg.toFixed(1)} AAvg:${aAvg.toFixed(1)} ProjTot:${proj.toFixed(1)}${leagueMed > 0 ? `(${diff >= 0 ? "+" : ""}${diff.toFixed(1)} vs Med)` : ""}]`);
+    }
+  }
+  return chunks.join(" ");
+}
+
 export function registerScannerTools(server: McpServer, client: SportyBetClient) {
   server.tool(
     "sportybet_scan_slate",
@@ -272,11 +329,29 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
         : { badge: "", bonusScore: 0 };
       score += oddMove.bonusScore + imp.bonusScore + pace.bonusScore;
       const extraBadges = [oddMove.badge, pace.badge, imp.badge].filter(Boolean).join(" ");
-      ranked.push({ score, line: `${tierBadge}${extraBadges ? extraBadges + " " : ""}${line}` });
+      const medVal = sp === "basketball" ? getMedian(leagueTotalsMap.get(f.league || "") || []) : 0;
+      const statsProbTag = buildStatsAndProbsTag(sp, stats, o15Odds, medVal);
+      const inlineProps = extractPropsAndProbs(f.markets || []);
+      const fullLine = `${tierBadge}${extraBadges ? extraBadges + " " : ""}${line}${statsProbTag ? " | " + statsProbTag : ""}${inlineProps ? " | Props[" + inlineProps + "]" : ""}`;
+      ranked.push({ score, line: fullLine, eventId: f.eventId, sport: sp, hasProps: Boolean(inlineProps) } as any);
         }
 
         ranked.sort((a, b) => b.score - a.score);
-        const top = ranked.slice(0, limit);
+        const top: any[] = ranked.slice(0, limit);
+    const enrichCandidates = top.filter((r) => !r.hasProps && r.sport === "football").slice(0, 20);
+    if (enrichCandidates.length > 0) {
+      await Promise.all(
+        enrichCandidates.map(async (item) => {
+          try {
+            const fullEvent = await client.fetchEventDetails(item.eventId, item.sport, region as any);
+            const propsStr = extractPropsAndProbs((fullEvent as any)?.markets || []);
+            if (propsStr) {
+              item.line += ` | Props[${propsStr}]`;
+            }
+          } catch {}
+        })
+      );
+    }
 
         return {
           content: [
