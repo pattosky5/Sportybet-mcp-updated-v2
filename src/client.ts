@@ -52,7 +52,6 @@ export interface FormSplits {
   aRecentScores?: string[];
   h2hSummary?: string;
   h2hEdge?: number;
-  h2hAvgTotal?: number;
   homeRestDays?: number;
   awayRestDays?: number;
 }
@@ -430,40 +429,29 @@ export class SportyBetClient {
         hRecentScores: h.recentScores,
         aRecentScores: a.recentScores,
         ...(() => {
-          let vsList: any[] = Array.isArray(doc?.versus)
-            ? doc.versus
-            : Array.isArray(doc?.h2h)
-            ? doc.h2h
-            : Array.isArray(doc?.versus?.matches)
-            ? doc.versus.matches
-            : [];
-          let hWins = 0, aWins = 0, draws = 0, totSum = 0, validVs = 0;
-          for (const m of vsList.slice(0, 6)) {
-            const hs = Number(m?.result?.home ?? m?.teams?.home?.score);
-            const as = Number(m?.result?.away ?? m?.teams?.away?.score);
-            const hid = m?.teams?.home?._id ?? m?.home?._id;
-            if (Number.isNaN(hs) || Number.isNaN(as)) continue;
-            validVs++;
-            totSum += hs + as;
-            const homeTeamWon = (hid === homeTeamId && hs > as) || (hid !== homeTeamId && as > hs);
-            const awayTeamWon = (hid === awayTeamId && hs > as) || (hid !== awayTeamId && as > hs);
-            if (homeTeamWon) hWins++;
-            else if (awayTeamWon) aWins++;
-            else draws++;
-          }
-          const getRest = (arr: any[]) => {
-            const ts = Number(arr?.[0]?.time?.uts ?? arr?.[0]?.uts ?? 0) * 1000;
-            if (!ts) return undefined;
-            const diffDays = Math.floor((Date.now() - ts) / 86400000);
-            return diffDays >= 0 && diffDays <= 30 ? diffDays : undefined;
-          };
-          return {
-            h2hSummary: validVs > 0 ? `${hWins}W-${draws}D-${aWins}L (avg ${(totSum / validVs).toFixed(1)})` : undefined,
-            h2hEdge: validVs > 0 ? Number(((hWins - aWins) / validVs).toFixed(2)) : undefined,
-            h2hAvgTotal: validVs > 0 ? Number((totSum / validVs).toFixed(1)) : undefined,
-            homeRestDays: getRest(homeLast),
-            awayRestDays: getRest(awayLast),
-          };
+          try {
+            const vsList: any[] = Array.isArray(doc?.versus) ? doc.versus : Array.isArray(doc?.h2h) ? doc.h2h : [];
+            let hw = 0, aw = 0, dr = 0, tot = 0, cnt = 0;
+            for (const m of vsList.slice(0, 6)) {
+              const hs = Number(m?.result?.home ?? NaN);
+              const as = Number(m?.result?.away ?? NaN);
+              if (Number.isNaN(hs) || Number.isNaN(as)) continue;
+              cnt++; tot += hs + as;
+              if (hs > as) hw++; else if (as > hs) aw++; else dr++;
+            }
+            const restOf = (arr: any) => {
+              const ts = Number(Array.isArray(arr) ? arr[0]?.time?.uts ?? 0 : 0) * 1000;
+              if (!ts) return undefined;
+              const d = Math.floor((Date.now() - ts) / 86400000);
+              return d >= 0 && d <= 30 ? d : undefined;
+            };
+            return {
+              h2hSummary: cnt > 0 ? `${hw}W-${dr}D-${aw}L (avg ${(tot / cnt).toFixed(1)})` : undefined,
+              h2hEdge: cnt > 0 ? Number(((hw - aw) / cnt).toFixed(2)) : undefined,
+              homeRestDays: restOf(doc?.home?.lastmatches),
+              awayRestDays: restOf(doc?.away?.lastmatches),
+            };
+          } catch { return {}; }
         })(),
       };
 
