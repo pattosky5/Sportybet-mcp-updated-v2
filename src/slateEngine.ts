@@ -236,7 +236,8 @@ export function scoreMarketWithStats(
     formRate = nativeSplits.combO15Pct / 100;
   }
   if (formRate !== undefined) pillarsAvailable++;
-  if (externalStats.h2hEdge !== undefined) pillarsAvailable++;
+  const h2hEdge: number | undefined = typeof nativeSplits?.h2hEdge === 'number' ? nativeSplits.h2hEdge : externalStats.h2hEdge;
+  if (h2hEdge !== undefined) pillarsAvailable++;
 
   let paceVal: number | undefined = externalStats.pace;
   if (nativeSplits && typeof nativeSplits.estTotalGoals === "number") {
@@ -244,7 +245,9 @@ export function scoreMarketWithStats(
   }
   if (paceVal !== undefined) pillarsAvailable++;
   pillarsAvailable++; // Injury feed checked
-  if (externalStats.homeRestDays !== undefined) pillarsAvailable++;
+  const homeRest = nativeSplits?.homeRestDays ?? externalStats.homeRestDays;
+  const awayRest = nativeSplits?.awayRestDays ?? externalStats.awayRestDays;
+  if (homeRest !== undefined) pillarsAvailable++;
 
   const completeness = Number((pillarsAvailable / 5).toFixed(2));
   let score = noVigProb * 62;
@@ -277,7 +280,21 @@ export function scoreMarketWithStats(
     reasons.push(`Injuries: ${externalStats.injuries.join(", ")}`);
   }
 
-  if (externalStats.homeRestDays === 0 || externalStats.awayRestDays === 0) {
+  if (h2hEdge !== undefined) {
+    const isAwayPick = m.selection.startsWith("Away");
+    const alignedH2h = isAwayPick ? -h2hEdge : h2hEdge;
+    if (alignedH2h >= 0.4) {
+      score += 8;
+      reasons.push(`H2H edge: ${nativeSplits?.h2hSummary ?? `${Math.round(alignedH2h * 100)}%`}`);
+    } else if (alignedH2h <= -0.4) {
+      score -= 6;
+      reasons.push(`Unfavorable H2H: ${nativeSplits?.h2hSummary ?? `${Math.round(alignedH2h * 100)}%`}`);
+    } else if (nativeSplits?.h2hSummary) {
+      reasons.push(`H2H: ${nativeSplits.h2hSummary}`);
+    }
+  }
+
+  if (homeRest === 0 || awayRest === 0) {
     score -= 7;
     reasons.push("B2B fatigue risk (0 rest days)");
   }
