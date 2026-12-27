@@ -429,7 +429,7 @@ export class SportyBetClient {
         aAwayAvgTot: a.awayValid > 0 ? Number((a.awayTotSum / a.awayValid).toFixed(1)) : undefined,
         hRecentScores: h.recentScores,
         aRecentScores: a.recentScores,
-        ...(() => {
+        ...(await (async () => {
           let vsList: any[] = Array.isArray(doc?.versus)
             ? doc.versus
             : Array.isArray(doc?.h2h)
@@ -437,6 +437,17 @@ export class SportyBetClient {
             : Array.isArray(doc?.versus?.matches)
             ? doc.versus.matches
             : [];
+          if (vsList.length === 0) {
+            try {
+              const vsUrl = url.replace("stats_match_form", "stats_match_versus");
+              const vsRes = await fetch(vsUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(3000) });
+              if (vsRes.ok) {
+                const vsJson: any = await vsRes.json();
+                const vsDoc = vsJson?.doc?.[0]?.data;
+                vsList = Array.isArray(vsDoc?.matches) ? vsDoc.matches : Array.isArray(vsDoc?.versus) ? vsDoc.versus : [];
+              }
+            } catch {}
+          }
           let hWins = 0, aWins = 0, draws = 0, totSum = 0, validVs = 0;
           for (const m of vsList.slice(0, 6)) {
             const hs = Number(m?.result?.home ?? m?.teams?.home?.score);
@@ -464,7 +475,7 @@ export class SportyBetClient {
             homeRestDays: getRest(homeLast),
             awayRestDays: getRest(awayLast),
           };
-        })(),
+        })()),
       };
 
       this.setCache(cacheKey, result);
