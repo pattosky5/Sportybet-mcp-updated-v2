@@ -76,6 +76,24 @@ export async function fetchMatchupStats(
       });
 
       if (match) {
+        try {
+          const sumUrl = `${baseHost}${path}/summary?event=${match.id}`;
+          const sr = await fetch(sumUrl, { signal: AbortSignal.timeout(2500) });
+          if (sr.ok) {
+            const sj: any = await sr.json();
+            const h2hGames = sj?.headToHeadGames?.[0]?.events ?? [];
+            if (h2hGames.length > 0) {
+              let hw = 0, aw = 0, tot = 0;
+              for (const g of h2hGames.slice(0, 5)) {
+                const hs = Number(g?.homeTeamScore ?? 0);
+                const as = Number(g?.awayTeamScore ?? 0);
+                tot += hs + as;
+                if (hs > as) hw++; else if (as > hs) aw++;
+              }
+              stats.h2hEdge = Number(((hw - aw) / Math.min(h2hGames.length, 5)).toFixed(2));
+            }
+          }
+        } catch {}
         const comp = match.competitions?.[0];
         const homeComp = comp?.competitors?.find((c: any) => c.homeAway === "home") ?? comp?.competitors?.[0];
         const awayComp = comp?.competitors?.find((c: any) => c.homeAway === "away") ?? comp?.competitors?.[1];

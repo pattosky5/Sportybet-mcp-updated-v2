@@ -437,17 +437,6 @@ export class SportyBetClient {
             : Array.isArray(doc?.versus?.matches)
             ? doc.versus.matches
             : [];
-          if (vsList.length === 0) {
-            try {
-              const vsUrl = url.replace(/stats_match_form.*/, `stats_team_versus/${homeTeamId}/${awayTeamId}`);
-              const vsRes = await fetch(vsUrl, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(1800) });
-              if (vsRes.ok) {
-                const vsJson: any = await vsRes.json();
-                const vsDoc = vsJson?.doc?.[0]?.data;
-                vsList = Array.isArray(vsDoc?.matches) ? vsDoc.matches : Array.isArray(vsDoc?.versus) ? vsDoc.versus : [];
-              }
-            } catch {}
-          }
           let hWins = 0, aWins = 0, draws = 0, totSum = 0, validVs = 0;
           for (const m of vsList.slice(0, 6)) {
             const hs = Number(m?.result?.home ?? m?.teams?.home?.score);
