@@ -145,7 +145,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
         const extStatsMap = new Map<string, Awaited<ReturnType<typeof fetchMatchupStats>>>();
         const BATCH_SIZE = 6;
 
-        const perSportStatsCap = Math.max(12, Math.floor(36 / uniqueSports.length));
+        const perSportStatsCap = Math.max(24, Math.floor(60 / uniqueSports.length));
         const statsPool = uniqueSports.flatMap((sp) => pool.filter((f) => f._sport === sp).slice(0, perSportStatsCap));
         for (let i = 0; i < statsPool.length; i += BATCH_SIZE) {
           const batch = statsPool.slice(i, i + BATCH_SIZE);

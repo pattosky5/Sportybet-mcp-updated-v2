@@ -396,7 +396,7 @@ export function applyQuotasSortAndPage(
     for (const q of queues) if (i < q.length) mixed.push(q[i]);
   }
 
-  const combined = fixPicks([...mixed, ...extra.sort(compare)], { limit: 500, perEvent: 2 });
+  const combined = fixPicks([...mixed, ...extra.sort(compare)], { limit: 500, perEvent: 1 });
   return {
     totalMatched: combined.length,
     items: combined.slice(offset, offset + limit).sort(compare),
