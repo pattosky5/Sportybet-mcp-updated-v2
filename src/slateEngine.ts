@@ -66,10 +66,13 @@ export function extractEventMarkets(
 
     const lineMatch = spec.match(/(?:total|hcp|games)=([-+]?\d+(?:\.\d+)?)/i);
     const line = lineMatch ? Number(lineMatch[1]) : undefined;
-    const period = desc.includes("1st half") || desc.includes("1h") ? "1H" : "FT";
+    if (/quarter/.test(desc)) continue;
+    // 3-way (European) handicaps are not two-way spreads.
+    if (/hcp=\d+:\d+/i.test(spec)) continue;
+    const period = mid === "68" || desc.includes("1st half") || desc.includes("1h") ? "1H" : desc.includes("2nd half") ? "2H" : "FT";
 
     // 1. Winner (1X2 / Moneyline)
-    if (mid === "1" || mid === "186" || desc === "1x2" || desc === "winner") {
+    if (mid === "1" || mid === "186" || mid === "219" || desc === "1x2" || desc === "winner") {
       const h = active.find((o: any) => (o.outcomeName ?? o.name) === "1" || (o.outcomeName ?? o.name) === homeTeam);
       const d = active.find((o: any) => (o.outcomeName ?? o.name) === "X" || (o.outcomeName ?? o.name) === "Draw");
       const a = active.find((o: any) => (o.outcomeName ?? o.name) === "2" || (o.outcomeName ?? o.name) === awayTeam);
@@ -101,10 +104,10 @@ export function extractEventMarkets(
       }
     }
     // 3. Team Totals
-    else if (mid === "19" || mid === "20" || desc.includes("home total") || desc.includes("away total")) {
+    else if (mid === "19" || mid === "20" || mid === "227" || mid === "228" || desc.includes("home total") || desc.includes("away total")) {
       const over = active.find((o: any) => String((o.outcomeName ?? o.name)).startsWith("Over"));
       const under = active.find((o: any) => String((o.outcomeName ?? o.name)).startsWith("Under"));
-      const side = mid === "20" || desc.includes("away") ? "Away" : "Home";
+      const side = mid === "20" || mid === "228" || desc.includes("away") ? "Away" : "Home";
       if (over && line !== undefined) {
         results.push({
           eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
@@ -121,7 +124,7 @@ export function extractEventMarkets(
       }
     }
     // 4. Totals, Half Totals & Tennis Games
-    else if (["18", "68", "219", "226"].includes(mid) || desc.includes("total") || desc.includes("games")) {
+    else if (["18", "68", "189", "225", "226", "238"].includes(mid) || desc.includes("total") || desc.includes("games")) {
       const mType: MarketCategory = sport === "tennis" ? "tennis_games" : "total";
       const over = active.find((o: any) => String((o.outcomeName ?? o.name)).startsWith("Over"));
       const under = active.find((o: any) => String((o.outcomeName ?? o.name)).startsWith("Under"));
@@ -142,15 +145,24 @@ export function extractEventMarkets(
       }
     }
     // 5. Spreads / Handicaps
-    else if (["16", "218", "223"].includes(mid) || desc.includes("handicap") || desc.includes("spread")) {
-      const h = active[0];
-      const a = active[1];
+    else if (["16", "187", "223", "237"].includes(mid) || desc.includes("handicap") || desc.includes("spread")) {
+      const h = active.find((o: any) => /^(home|1)\b/i.test(String(o.outcomeName ?? o.name)) || String(o.outcomeName ?? o.name).startsWith(homeTeam));
+      const a = active.find((o: any) => /^(away|2)\b/i.test(String(o.outcomeName ?? o.name)) || String(o.outcomeName ?? o.name).startsWith(awayTeam));
       if (h && line !== undefined) {
         const prefix = period === "1H" ? "1H " : "";
         results.push({
           eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
           marketType: "spread", period, selection: `${prefix}Home Spread (${line > 0 ? "+" : ""}${line})`,
           line, odds: Number(h.odds), oppositeOdds: a ? Number(a.odds) : undefined,
+        });
+      }
+      if (a && line !== undefined) {
+        const prefix = period === "1H" ? "1H " : "";
+        const awayLine = line === 0 ? 0 : -line;
+        results.push({
+          eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
+          marketType: "spread", period, selection: `${prefix}Away Spread (${awayLine > 0 ? "+" : ""}${awayLine})`,
+          line: awayLine, odds: Number(a.odds), oppositeOdds: h ? Number(h.odds) : undefined,
         });
       }
     }
@@ -171,9 +183,9 @@ export function sanitizeMarkets(markets: ExtractedMarket[]): {
       clean.push(m);
       continue;
     }
-    const sidePrefix = m.selection.startsWith("Home")
+    const sidePrefix = m.selection.includes("Home")
       ? "HOME"
-      : m.selection.startsWith("Away")
+      : m.selection.includes("Away")
       ? "AWAY"
       : "BOTH";
     const direction = m.selection.includes("Over")
@@ -244,7 +256,6 @@ export function scoreMarketWithStats(
     paceVal = nativeSplits.estTotalGoals;
   }
   if (paceVal !== undefined) pillarsAvailable++;
-  pillarsAvailable++; // Injury feed checked
   const homeRest = nativeSplits?.homeRestDays ?? externalStats.homeRestDays;
   const awayRest = nativeSplits?.awayRestDays ?? externalStats.awayRestDays;
   if (homeRest !== undefined) pillarsAvailable++;
@@ -342,37 +353,28 @@ export function applyQuotasSortAndPage(
   offset: number,
   limit: number
 ): { totalMatched: number; items: RankedSlatePick[] } {
-  const sorted = [...picks].sort((a, b) =>
-    sortBy === "kickoff" ? a.kickoffMs - b.kickoffMs : b.compositeScore - a.compositeScore
-  );
+  const compare = (a: RankedSlatePick, b: RankedSlatePick) =>
+    sortBy === "kickoff" ? a.kickoffMs - b.kickoffMs || b.compositeScore - a.compositeScore : b.compositeScore - a.compositeScore;
 
-  const sports = Array.from(new Set(requestedSports));
-  const targetPool = Math.max(offset + limit, 24);
-  const quotaPerSport = Math.max(Math.floor(targetPool / Math.max(sports.length, 1)), 4);
-
-  const counts: Record<string, number> = {};
-  const reserved: RankedSlatePick[] = [];
-  const overflow: RankedSlatePick[] = [];
-
-  for (const p of sorted) {
-    const c = counts[p.sport] ?? 0;
-    if (c < quotaPerSport) {
-      reserved.push(p);
-      counts[p.sport] = c + 1;
-    } else {
-      overflow.push(p);
-    }
+  // At most 2 lines per match up front; the rest move to later pages.
+  const perEvent: Record<string, number> = {};
+  const primary: RankedSlatePick[] = [];
+  const extra: RankedSlatePick[] = [];
+  for (const p of [...picks].sort((a, b) => b.compositeScore - a.compositeScore)) {
+    perEvent[p.eventId] = (perEvent[p.eventId] ?? 0) + 1;
+    (perEvent[p.eventId] <= 2 ? primary : extra).push(p);
   }
 
-  const combined = [...reserved, ...overflow];
-  if (sortBy === "kickoff") {
-    combined.sort((a, b) => a.kickoffMs - b.kickoffMs);
-  } else {
-    combined.sort((a, b) => b.compositeScore - a.compositeScore);
+  // Take turns between requested sports so one sport cannot fill a page.
+  const queues = Array.from(new Set(requestedSports)).map((sp) => primary.filter((p) => p.sport === sp).sort(compare));
+  const mixed: RankedSlatePick[] = [];
+  for (let i = 0; queues.some((q) => i < q.length); i++) {
+    for (const q of queues) if (i < q.length) mixed.push(q[i]);
   }
 
+  const combined = [...mixed, ...extra.sort(compare)];
   return {
     totalMatched: combined.length,
-    items: combined.slice(offset, offset + limit),
+    items: combined.slice(offset, offset + limit).sort(compare),
   };
 }

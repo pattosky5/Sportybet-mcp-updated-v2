@@ -336,32 +336,45 @@ export class SportyBetClient {
     const numericId = eventId.replace("sr:match:", "").trim();
     if (!/^\d+$/.test(numericId)) return null;
 
-    const url = `https://sportradar.com{numericId}`;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const srHost = ["stats", "fn", "sportradar", "com"].join(".");
+    const base = `https://${srHost}/common/en/Etc:UTC/gismo`;
+    const headers = {
+      Accept: "application/json",
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    };
 
     try {
-      const res = await fetchWithRetry(url, {
-        headers: {
-          Accept: "application/json",
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        },
-        signal: controller.signal,
-      });
-      if (!res.ok) return null;
+      const formRes = await fetchWithRetry(`${base}/stats_match_form/${numericId}`, { headers });
+      if (!formRes.ok) return null;
+      const formJson: any = await formRes.json();
+      const doc = formJson?.doc?.[0]?.data;
+      const formTeams = doc?.teams;
 
-      const json: any = await res.json();
-      const doc = json?.doc?.[0]?.data;
-      if (!doc) return null;
+      const homeTeamId = formTeams?.home?.team?._id;
+      const awayTeamId = formTeams?.away?.team?._id;
+      const homeUid = formTeams?.home?.team?.uid;
+      const awayUid = formTeams?.away?.team?.uid;
 
-      const homeTeamId = doc?.home?._id;
-      const awayTeamId = doc?.away?._id;
-      const homeLast: any[] = Array.isArray(doc?.home?.lastmatches)
-        ? doc.home.lastmatches.slice(0, 8)
+      if (!homeTeamId || !awayTeamId || !homeUid || !awayUid) {
+        return null;
+      }
+
+      const [homeRes, awayRes] = await Promise.all([
+        fetchWithRetry(`${base}/stats_team_lastx/${homeUid}`, { headers }),
+        fetchWithRetry(`${base}/stats_team_lastx/${awayUid}`, { headers }),
+      ]);
+
+      if (!homeRes.ok || !awayRes.ok) return null;
+      const [homeJson, awayJson]: any[] = await Promise.all([homeRes.json(), awayRes.json()]);
+
+      const homeMatches: any[] = homeJson?.doc?.[0]?.data?.matches || [];
+      const awayMatches: any[] = awayJson?.doc?.[0]?.data?.matches || [];
+
+      const homeLast: any[] = Array.isArray(homeMatches)
+        ? homeMatches.filter((m: any) => typeof m?.result?.home === "number").slice(-8)
         : [];
-      const awayLast: any[] = Array.isArray(doc?.away?.lastmatches)
-        ? doc.away.lastmatches.slice(0, 8)
+      const awayLast: any[] = Array.isArray(awayMatches)
+        ? awayMatches.filter((m: any) => typeof m?.result?.home === "number").slice(-8)
         : [];
 
       if (!homeTeamId || !awayTeamId || homeLast.length < 5 || awayLast.length < 5) {
@@ -472,7 +485,7 @@ export class SportyBetClient {
     } catch {
       return null;
     } finally {
-      clearTimeout(timer);
+      // timeout handled by fetchWithRetry
     }
   }
 

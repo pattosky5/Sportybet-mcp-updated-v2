@@ -14,6 +14,8 @@ const ESPN_HOST = ["site", "api", "espn", "com"].join(".");
 const S365_HOST = ["webws", "365scores", "com"].join(".");
 const ESPN_LEAGUES = ["nba", "mens-college-basketball", "womens-college-basketball", "wnba", "fiba"];
 
+const timedFetch = (url: string) => fetch(url, { signal: AbortSignal.timeout(3500) });
+
 let memoryCache: Record<string, PaceEntry> | null = null;
 
 function loadCache(): Record<string, PaceEntry> {
@@ -62,13 +64,13 @@ async function fetch365ScoresTeamPace(
   debugLog = false
 ): Promise<{ pace: number; games: number } | null> {
   try {
-    const searchRes = await fetch(`https://${S365_HOST}/web/search/?query=${encodeURIComponent(teamName)}&langId=1`);
+    const searchRes = await timedFetch(`https://${S365_HOST}/web/search/?query=${encodeURIComponent(teamName)}&langId=1`);
     if (!searchRes.ok) return null;
     const searchData = await searchRes.json();
     const comp = (searchData?.competitors || []).find((c: any) => c.sportId === 2);
     if (!comp?.id) return null;
 
-    const resultsRes = await fetch(`https://${S365_HOST}/web/games/results/?competitors=${comp.id}&langId=1`);
+    const resultsRes = await timedFetch(`https://${S365_HOST}/web/games/results/?competitors=${comp.id}&langId=1`);
     if (!resultsRes.ok) return null;
     const resultsData = await resultsRes.json();
     const recentGames = (resultsData?.games || []).slice(0, 6);
@@ -83,7 +85,7 @@ async function fetch365ScoresTeamPace(
 
     const statPages = await Promise.all(
       recentGames.map(async (g: any) => {
-        const res = await fetch(`https://${S365_HOST}/web/game/stats/?games=${g.id}&langId=1`);
+        const res = await timedFetch(`https://${S365_HOST}/web/game/stats/?games=${g.id}&langId=1`);
         return res.ok ? { game: g, data: await res.json() } : null;
       })
     );
@@ -145,7 +147,7 @@ async function fetchEspnTeamPace(teamName: string, leagueHint = ""): Promise<{ p
   for (const league of ESPN_LEAGUES) {
     try {
       const base = `https://${ESPN_HOST}/apis/site/v2/sports/basketball/${league}`;
-      const teamsRes = await fetch(`${base}/teams?limit=500`);
+      const teamsRes = await timedFetch(`${base}/teams?limit=500`);
       if (!teamsRes.ok) continue;
       const teams = (await teamsRes.json())?.sports?.[0]?.leagues?.[0]?.teams || [];
       const match = teams.find((t: any) => {
@@ -155,7 +157,7 @@ async function fetchEspnTeamPace(teamName: string, leagueHint = ""): Promise<{ p
       });
       if (!match) continue;
 
-      const schedRes = await fetch(`${base}/teams/${match.team.id}/schedule`);
+      const schedRes = await timedFetch(`${base}/teams/${match.team.id}/schedule`);
       if (!schedRes.ok) continue;
       const completed = ((await schedRes.json())?.events || [])
         .filter((e: any) => e.competitions?.[0]?.status?.type?.completed)
@@ -167,7 +169,7 @@ async function fetchEspnTeamPace(teamName: string, leagueHint = ""): Promise<{ p
       let games = 0;
 
       for (const ev of completed) {
-        const sumRes = await fetch(`${base}/summary?event=${ev.id}`);
+        const sumRes = await timedFetch(`${base}/summary?event=${ev.id}`);
         if (!sumRes.ok) continue;
         const boxTeams = (await sumRes.json())?.boxscore?.teams || [];
         if (boxTeams.length < 2) continue;

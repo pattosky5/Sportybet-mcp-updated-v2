@@ -130,8 +130,6 @@ export async function fetchMatchupStats(
           stats.pace = Number((hPpg + aPpg).toFixed(1));
         }
 
-        stats.homeRestDays = 2;
-        stats.awayRestDays = 2;
         break;
       }
     } catch {}
@@ -141,7 +139,6 @@ export async function fetchMatchupStats(
   if (stats.l10Form !== undefined) pillars++;
   if (stats.h2hEdge !== undefined) pillars++;
   if (stats.pace !== undefined) pillars++;
-  if (stats.injuries !== undefined) pillars++;
   if (stats.homeRestDays !== undefined) pillars++;
 
   stats.completeness = Number((pillars / 5).toFixed(2));

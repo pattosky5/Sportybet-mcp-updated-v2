@@ -186,15 +186,19 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
 
         const bballTotalByEvent = new Map<string, number>();
         const leagueTotalsPool = new Map<string, number[]>();
+        const gap = (m: { odds: number; oppositeOdds?: number }) => Math.abs(m.odds - (m.oppositeOdds ?? 99));
+        const mainTotals = new Map<string, (typeof rawExtracted)[number]>();
         for (const rm of rawExtracted) {
-          if (rm.sport === "basketball" && rm.marketType === "total" && typeof rm.line === "number" && rm.line > 80) {
-            if (!bballTotalByEvent.has(rm.eventId)) {
-              bballTotalByEvent.set(rm.eventId, rm.line);
-              const arr = leagueTotalsPool.get(rm.league) ?? [];
-              arr.push(rm.line);
-              leagueTotalsPool.set(rm.league, arr);
-            }
+          if (rm.sport === "basketball" && rm.marketType === "total" && rm.period === "FT" && typeof rm.line === "number" && rm.line > 100) {
+            const best = mainTotals.get(rm.eventId);
+            if (!best || gap(rm) < gap(best)) mainTotals.set(rm.eventId, rm);
           }
+        }
+        for (const [eventId, rm] of mainTotals) {
+          bballTotalByEvent.set(eventId, rm.line!);
+          const arr = leagueTotalsPool.get(rm.league) ?? [];
+          arr.push(rm.line!);
+          leagueTotalsPool.set(rm.league, arr);
         }
 
         const truePaceByEvent = new Map<string, number>();
@@ -204,25 +208,26 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
       bballEvents.set(m.eventId, { home: m.homeTeam || "", away: m.awayTeam || "" });
     }
   }
-  await Promise.allSettled(
-    [...bballEvents.entries()].map(async ([eventId, teams]) => {
-      const [h, a] = await Promise.all([
-        getTrueBasketballPace(teams.home),
-        getTrueBasketballPace(teams.away),
-      ]);
-      if (h && a) {
-        truePaceByEvent.set(eventId, Number(((h.pace + a.pace) / 2).toFixed(1)));
-      } else if (h || a) {
-        truePaceByEvent.set(eventId, (h ?? a)!.pace);
-      }
-    })
-  );
+  const bballList = [...bballEvents.entries()];
+  for (let i = 0; i < bballList.length; i += 4) {
+    await Promise.allSettled(
+      bballList.slice(i, i + 4).map(async ([eventId, teams]) => {
+        const league = marketPool.find((m) => m.eventId === eventId)?.league ?? "";
+        const [h, a] = await Promise.all([
+          getTrueBasketballPace(teams.home, league),
+          getTrueBasketballPace(teams.away, league),
+        ]);
+        // A match pace needs both teams.
+        if (h && a) truePaceByEvent.set(eventId, Number(((h.pace + a.pace) / 2).toFixed(1)));
+      })
+    );
+  }
 
   const scoredPicks = marketPool.map((m) => {
           const nativeSplits = formMap.get(m.eventId) ?? null;
-          const extStats = extStatsMap.get(m.eventId) ?? { injuries: [], completeness: 0.2 };
+          const extStats = extStatsMap.get(m.eventId) ?? { injuries: [], completeness: 0 };
 
-          const moveRes = m.marketType === "winner" ? getOddMovementBadge(m.eventId, [m.odds]) : null;
+          const moveRes = m.marketType === "winner" ? getOddMovementBadge(`${m.eventId}:${m.selection}`, [m.odds]) : null;
           const impRes = getMatchImportanceBadge(m.league, m.sport);
           const paceRes = m.sport === "basketball"
             ? getBasketballPaceBadge(
@@ -231,7 +236,8 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
                 [],
                 leagueTotalsPool.get(m.league) ?? [],
                 bballTotalByEvent.get(m.eventId),
-                truePaceByEvent.get(m.eventId) ?? extStats.pace
+                truePaceByEvent.get(m.eventId),
+                m.selection
               )
             : null;
 
@@ -240,7 +246,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           if (bonusAware && m.odds >= 1.20 && m.odds <= 1.32) extraBonus += 4;
 
           return scoreMarketWithStats(m, nativeSplits, extStats, extraBonus, [
-            moveRes?.badge ?? "",
+            (moveRes?.badge ?? "").replace("Home", m.selection.startsWith("Away") ? "Away" : "Home"),
             impRes?.badge ?? "",
             paceRes?.badge ?? "",
           ]);

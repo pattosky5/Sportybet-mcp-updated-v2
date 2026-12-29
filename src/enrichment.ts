@@ -112,23 +112,9 @@ export function getBasketballPaceBadge(
       };
     }
 
-    const impliedTotal = extPace ?? marketTotal;
-    if (!impliedTotal || impliedTotal <= 0) {
-      return { badge: "[🏀 PACE: N/A]", bonusScore: 0 };
-    }
-    const getPct = (val: number, pool: number[]) => {
-      if (pool.length < 4) return val >= 224 || (val >= 166 && val < 195) ? 80 : val <= 154 || (val >= 195 && val <= 212) ? 20 : 50;
-      const below = pool.filter((x) => x <= val).length;
-      return Math.round((below / pool.length) * 100);
-    };
-    const pct = getPct(impliedTotal, leaguePoolTotals);
-    const tag = pct >= 75 ? "🔥High" : pct <= 25 ? "🧊Slow" : "⚖️Avg";
-    const clash = pct >= 75 ? "🔥TRACK MEET (Over)" : pct <= 25 ? "🧊GRIND (Under)" : "Balanced";
-    const bonusScore = pct >= 75 ? 10 : pct <= 25 ? 8 : 0;
-    return {
-      badge: `[🏀 PACE: ${tag}(O/U ${impliedTotal}) - ${clash}]`,
-      bonusScore,
-    };
+    // Real pace is unavailable: show the betting total, clearly labelled, with no score bonus.
+    const line = marketTotal ? `, market total ${marketTotal}` : "";
+    return { badge: `[🏀 PACE: N/A${line}]`, bonusScore: 0 };
   }
 
   const median = (arr: number[]) => {
@@ -180,7 +166,7 @@ export function getBasketballPaceBadge(
 export function getMatchImportanceBadge(tournamentName: string, roundInfo?: string): { badge: string; bonusScore: number } {
   const text = `${tournamentName} ${roundInfo || ""}`.toLowerCase();
 
-  if (/final|semi|quarter|playoff|knockout|relegation|promotion|champions|libertadores|euroleague/.test(text)) {
+  if (/final|semi|quarter|playoff|knockout|relegation|promotion|champions league|libertadores/.test(text)) {
     return { badge: "[⭐ HIGH STAKES]", bonusScore: 10 };
   }
   if (/friendly|club friendlies|exhibition|pre-season|trophy|efl cup|carabao|coppa/.test(text)) {
