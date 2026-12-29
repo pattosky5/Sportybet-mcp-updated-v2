@@ -91,10 +91,28 @@ export function getBasketballPaceBadge(
   leagueName: string,
   homeTotals: number[],
   awayTotals: number[],
-  leaguePoolTotals: number[]
+  leaguePoolTotals: number[],
+  marketTotal?: number,
+  extPace?: number
 ): { badge: string; bonusScore: number } {
   if (homeTotals.length < 3 || awayTotals.length < 3) {
-    return { badge: "[🏀 PACE: N/A]", bonusScore: 0 };
+    const impliedTotal = extPace ?? marketTotal;
+    if (!impliedTotal || impliedTotal <= 0) {
+      return { badge: "[🏀 PACE: N/A]", bonusScore: 0 };
+    }
+    const getPct = (val: number, pool: number[]) => {
+      if (pool.length < 4) return val >= 224 || (val >= 166 && val < 195) ? 80 : val <= 154 || (val >= 195 && val <= 212) ? 20 : 50;
+      const below = pool.filter((x) => x <= val).length;
+      return Math.round((below / pool.length) * 100);
+    };
+    const pct = getPct(impliedTotal, leaguePoolTotals);
+    const tag = pct >= 75 ? "🔥High" : pct <= 25 ? "🧊Slow" : "⚖️Avg";
+    const clash = pct >= 75 ? "🔥TRACK MEET (Over)" : pct <= 25 ? "🧊GRIND (Under)" : "Balanced";
+    const bonusScore = pct >= 75 ? 10 : pct <= 25 ? 8 : 0;
+    return {
+      badge: `[🏀 PACE: ${tag}(O/U ${impliedTotal}) - ${clash}]`,
+      bonusScore,
+    };
   }
 
   const median = (arr: number[]) => {

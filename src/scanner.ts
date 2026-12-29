@@ -1,4 +1,4 @@
-import { getOddMovementBadge, getMatchImportanceBadge } from "./enrichment.js";
+import { getOddMovementBadge, getMatchImportanceBadge, getBasketballPaceBadge } from "./enrichment.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { FormSplits, SportyBetClient } from "./client.js";
@@ -183,17 +183,45 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           return true;
         });
 
+        const bballTotalByEvent = new Map<string, number>();
+        const leagueTotalsPool = new Map<string, number[]>();
+        for (const rm of rawExtracted) {
+          if (rm.sport === "basketball" && rm.marketType === "total" && typeof rm.line === "number" && rm.line > 80) {
+            if (!bballTotalByEvent.has(rm.eventId)) {
+              bballTotalByEvent.set(rm.eventId, rm.line);
+              const arr = leagueTotalsPool.get(rm.league) ?? [];
+              arr.push(rm.line);
+              leagueTotalsPool.set(rm.league, arr);
+            }
+          }
+        }
+
         const scoredPicks = marketPool.map((m) => {
           const nativeSplits = formMap.get(m.eventId) ?? null;
           const extStats = extStatsMap.get(m.eventId) ?? { injuries: [], completeness: 0.2 };
 
           const moveRes = m.marketType === "winner" ? getOddMovementBadge(m.eventId, [m.odds]) : null;
           const impRes = getMatchImportanceBadge(m.league, m.sport);
+          const paceRes = m.sport === "basketball"
+            ? getBasketballPaceBadge(
+                m.league,
+                [],
+                [],
+                leagueTotalsPool.get(m.league) ?? [],
+                bballTotalByEvent.get(m.eventId),
+                extStats.pace
+              )
+            : null;
+
           let extraBonus = 0;
-          extraBonus += (moveRes?.bonusScore ?? 0) + (impRes?.bonusScore ?? 0);
+          extraBonus += (moveRes?.bonusScore ?? 0) + (impRes?.bonusScore ?? 0) + (paceRes?.bonusScore ?? 0);
           if (bonusAware && m.odds >= 1.20 && m.odds <= 1.32) extraBonus += 4;
 
-          return scoreMarketWithStats(m, nativeSplits, extStats, extraBonus, [moveRes?.badge ?? "", impRes?.badge ?? ""]);
+          return scoreMarketWithStats(m, nativeSplits, extStats, extraBonus, [
+            moveRes?.badge ?? "",
+            impRes?.badge ?? "",
+            paceRes?.badge ?? "",
+          ]);
         });
 
         const { totalMatched, items } = applyQuotasSortAndPage(
