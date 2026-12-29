@@ -1,3 +1,4 @@
+import { getTrueBasketballPace } from "./paceProvider.js";
 import { getOddMovementBadge, getMatchImportanceBadge, getBasketballPaceBadge } from "./enrichment.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -196,7 +197,28 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
           }
         }
 
-        const scoredPicks = marketPool.map((m) => {
+        const truePaceByEvent = new Map<string, number>();
+  const bballEvents = new Map<string, { home: string; away: string }>();
+  for (const m of marketPool) {
+    if (m.sport === "basketball" && m.eventId && !bballEvents.has(m.eventId)) {
+      bballEvents.set(m.eventId, { home: m.homeTeam || "", away: m.awayTeam || "" });
+    }
+  }
+  await Promise.allSettled(
+    [...bballEvents.entries()].map(async ([eventId, teams]) => {
+      const [h, a] = await Promise.all([
+        getTrueBasketballPace(teams.home),
+        getTrueBasketballPace(teams.away),
+      ]);
+      if (h && a) {
+        truePaceByEvent.set(eventId, Number(((h.pace + a.pace) / 2).toFixed(1)));
+      } else if (h || a) {
+        truePaceByEvent.set(eventId, (h ?? a)!.pace);
+      }
+    })
+  );
+
+  const scoredPicks = marketPool.map((m) => {
           const nativeSplits = formMap.get(m.eventId) ?? null;
           const extStats = extStatsMap.get(m.eventId) ?? { injuries: [], completeness: 0.2 };
 
@@ -209,7 +231,7 @@ export function registerScannerTools(server: McpServer, client: SportyBetClient)
                 [],
                 leagueTotalsPool.get(m.league) ?? [],
                 bballTotalByEvent.get(m.eventId),
-                extStats.pace
+                truePaceByEvent.get(m.eventId) ?? extStats.pace
               )
             : null;
 
