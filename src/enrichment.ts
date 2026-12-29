@@ -97,7 +97,7 @@ export function getBasketballPaceBadge(
 ): { badge: string; bonusScore: number } {
   if (homeTotals.length < 3 || awayTotals.length < 3) {
     // True possessions per game (55 - 115 range from ESPN / RealGM)
-    if (extPace && extPace >= 55 && extPace <= 115) {
+    if (extPace && extPace >= 45 && extPace <= 120) {
       const isNbaScale = extPace >= 88;
       const isHigh = isNbaScale ? extPace >= 100.5 : extPace >= 73.5;
       const isSlow = isNbaScale ? extPace <= 96.5 : extPace <= 68.5;

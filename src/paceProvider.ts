@@ -5,9 +5,12 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 interface PaceEntry {
   pace: number;
-  source: "espn" | "realgm";
+  source: "espn" | "365scores";
   updatedAt: number;
 }
+
+const ESPN_HOST = ["site", "api", "espn", "com"].join(".");
+const S365_HOST = ["webws", "365scores", "com"].join(".");
 
 const ESPN_LEAGUES = [
   "nba",
@@ -17,23 +20,7 @@ const ESPN_LEAGUES = [
   "fiba",
 ];
 
-// Top international leagues on RealGM (covers EuroLeague, ACB, BSL, BBL, LNB, LBA, NBL, CBA, KBL, B.League)
-const REALGM_LEAGUES = [
-  { id: 1, slug: "Euroleague" },
-  { id: 2, slug: "Eurocup" },
-  { id: 4, slug: "Spanish-ACB" },
-  { id: 7, slug: "Turkish-BSL" },
-  { id: 15, slug: "German-BBL" },
-  { id: 12, slug: "French-Jeep-Elite" },
-  { id: 13, slug: "Italian-Lega-Basket-Serie-A" },
-  { id: 5, slug: "Australian-NBL" },
-  { id: 40, slug: "Chinese-CBA" },
-  { id: 41, slug: "South-Korean-KBL" },
-  { id: 45, slug: "Japanese-BLeague" },
-];
-
 let memoryCache: Record<string, PaceEntry> | null = null;
-let realgmHydratedAt = 0;
 
 function loadCache(): Record<string, PaceEntry> {
   if (memoryCache) return memoryCache;
@@ -50,56 +37,16 @@ function saveCache() {
   try {
     fs.writeFileSync(PACE_CACHE_FILE, JSON.stringify(memoryCache, null, 2));
   } catch {
-    // Ignore read-only filesystem errors on serverless hosts
+    // Ignore read-only filesystem errors
   }
 }
 
 function normalizeName(name: string): string {
   return name
     .toLowerCase()
-    .replace(/\b(bc|bk|kk|sk|cb|as|fc|club|basketball|basket)\b/g, "")
+    .replace(/\b(bc|bk|kk|sk|cb|as|fc|club|basketball|basket|baloncesto)\b/g, "")
     .replace(/[^a-z0-9]/g, "")
     .trim();
-}
-
-async function hydrateRealGmLeagues(): Promise<void> {
-  if (Date.now() - realgmHydratedAt < CACHE_TTL_MS) return;
-  realgmHydratedAt = Date.now();
-  const cache = loadCache();
-
-  await Promise.allSettled(
-    REALGM_LEAGUES.map(async (lg) => {
-      const url = `https://realgm.com{lg.id}/${lg.slug}/team-stats/2027/Averages/Team_Totals`;
-      const res = await fetch(url, {
-        headers: { "User-Agent": "Mozilla/5.0" },
-      });
-      if (!res.ok) return;
-      const html = await res.text();
-
-      // Match table rows containing team name and pace column
-      const rowRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
-      let rowMatch: RegExpExecArray | null;
-      while ((rowMatch = rowRegex.exec(html)) !== null) {
-        const cells = [...rowMatch[1].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/gi)].map((m) =>
-          m[1].replace(/<[^>]+>/g, "").trim()
-        );
-        // RealGM Team_Totals puts Team at index 1 and Pace near the end (usually index 22 or 23)
-        if (cells.length >= 23) {
-          const teamRaw = cells[1];
-          const paceVal = parseFloat(cells[cells.length - 2]) || parseFloat(cells[cells.length - 1]);
-          if (teamRaw && paceVal >= 55 && paceVal <= 115) {
-            cache[normalizeName(teamRaw)] = {
-              pace: Number(paceVal.toFixed(1)),
-              source: "realgm",
-              updatedAt: Date.now(),
-            };
-          }
-        }
-      }
-    })
-  );
-
-  saveCache();
 }
 
 async function fetchEspnTeamPace(teamName: string): Promise<number | null> {
@@ -108,9 +55,8 @@ async function fetchEspnTeamPace(teamName: string): Promise<number | null> {
 
   for (const league of ESPN_LEAGUES) {
     try {
-      const teamsRes = await fetch(
-        `https://espn.com{league}/teams?limit=500`
-      );
+      const base = `https://${ESPN_HOST}/apis/site/v2/sports/basketball/${league}`;
+      const teamsRes = await fetch(`${base}/teams?limit=500`);
       if (!teamsRes.ok) continue;
       const teamsData = await teamsRes.json();
       const teams = teamsData?.sports?.[0]?.leagues?.[0]?.teams || [];
@@ -118,13 +64,17 @@ async function fetchEspnTeamPace(teamName: string): Promise<number | null> {
       const match = teams.find((t: any) => {
         const d = normalizeName(t.team?.displayName || "");
         const s = normalizeName(t.team?.shortDisplayName || "");
-        return d === normTarget || s === normTarget || d.includes(normTarget) || normTarget.includes(d);
+        const loc = normalizeName(t.team?.location || "");
+        return (
+          d === normTarget ||
+          s === normTarget ||
+          loc === normTarget ||
+          (normTarget.length >= 5 && (d.includes(normTarget) || normTarget.includes(d)))
+        );
       });
       if (!match) continue;
 
-      const schedRes = await fetch(
-        `https://espn.com{league}/teams/${match.team.id}/schedule`
-      );
+      const schedRes = await fetch(`${base}/teams/${match.team.id}/schedule`);
       if (!schedRes.ok) continue;
       const schedData = await schedRes.json();
       const completed = (schedData?.events || [])
@@ -137,9 +87,7 @@ async function fetchEspnTeamPace(teamName: string): Promise<number | null> {
       let count = 0;
 
       for (const ev of completed) {
-        const sumRes = await fetch(
-          `https://espn.com{league}/summary?event=${ev.id}`
-        );
+        const sumRes = await fetch(`${base}/summary?event=${ev.id}`);
         if (!sumRes.ok) continue;
         const sumData = await sumRes.json();
         const boxTeams = sumData?.boxscore?.teams || [];
@@ -158,7 +106,7 @@ async function fetchEspnTeamPace(teamName: string): Promise<number | null> {
           const fga = getAttempts("fieldGoalsMade-fieldGoalsAttempted");
           const fta = getAttempts("freeThrowsMade-freeThrowsAttempted");
           const orb = getAttempts("offensiveRebounds");
-          const tov = getAttempts("turnovers");
+          const tov = getAttempts("totalTurnovers") || getAttempts("turnovers");
 
           if (fga > 0) gamePoss += fga + 0.44 * fta - orb + tov;
         }
@@ -178,9 +126,78 @@ async function fetchEspnTeamPace(teamName: string): Promise<number | null> {
   return null;
 }
 
+async function fetch365ScoresTeamPace(teamName: string): Promise<number | null> {
+  try {
+    const searchRes = await fetch(
+      `https://${S365_HOST}/web/search/?query=${encodeURIComponent(teamName)}&langId=1`
+    );
+    if (!searchRes.ok) return null;
+    const searchData = await searchRes.json();
+    const comp = (searchData?.competitors || []).find((c: any) => c.sportId === 2);
+    if (!comp?.id) return null;
+
+    const resultsRes = await fetch(
+      `https://${S365_HOST}/web/games/results/?competitors=${comp.id}&langId=1`
+    );
+    if (!resultsRes.ok) return null;
+    const resultsData = await resultsRes.json();
+    const recentGames = (resultsData?.games || []).slice(0, 5);
+    if (recentGames.length === 0) return null;
+
+    const parseAttempts = (val?: string) => {
+      if (!val) return 0;
+      const m = val.match(/\/(\d+)/);
+      return m ? Number(m[1]) : 0;
+    };
+
+    let totalPoss = 0;
+    let count = 0;
+
+    const statPages = await Promise.all(
+      recentGames.map(async (g: any) => {
+        const res = await fetch(`https://${S365_HOST}/web/game/stats/?games=${g.id}&langId=1`);
+        return res.ok ? res.json() : null;
+      })
+    );
+
+    for (const statsData of statPages) {
+      const allStats = statsData?.statistics || [];
+      const gMap = new Map<number, Record<string, string>>();
+      for (const st of allStats) {
+        if (!st.competitorId) continue;
+        if (!gMap.has(st.competitorId)) gMap.set(st.competitorId, {});
+        gMap.get(st.competitorId)![st.name] = String(st.value || "");
+      }
+      if (gMap.size < 2) continue;
+      let gamePoss = 0;
+      let validTeams = 0;
+      for (const teamStats of gMap.values()) {
+        const fga = parseAttempts(teamStats["Field Goals"]);
+        const fta = parseAttempts(teamStats["Free Throws"]);
+        const orb = Number(teamStats["Off. Rebounds"] || 0);
+        const tov = Number(teamStats["Turnovers"] || 0);
+        if (fga > 0) {
+          gamePoss += fga + 0.44 * fta - orb + tov;
+          validTeams++;
+        }
+      }
+      if (validTeams === 2 && gamePoss > 0) {
+        totalPoss += gamePoss / 2;
+        count++;
+      }
+    }
+
+    if (count > 0) return Number((totalPoss / count).toFixed(1));
+  } catch {
+    return null;
+  }
+
+  return null;
+}
+
 export async function getTrueBasketballPace(
   teamName: string
-): Promise<{ pace: number; source: "espn" | "realgm" } | null> {
+): Promise<{ pace: number; source: "espn" | "365scores" } | null> {
   const key = normalizeName(teamName);
   if (!key) return null;
 
@@ -189,13 +206,15 @@ export async function getTrueBasketballPace(
     return { pace: cache[key].pace, source: cache[key].source };
   }
 
-  // 1. Check RealGM international league tables first (batch-cached)
-  await hydrateRealGmLeagues();
-  if (cache[key]) {
-    return { pace: cache[key].pace, source: cache[key].source };
+  // 1. 365Scores covers almost all global leagues (EuroLeague, ACB, BSL, NBL, CBA, KBL, B.League, NBA, NCAA)
+  const s365Pace = await fetch365ScoresTeamPace(teamName);
+  if (s365Pace !== null) {
+    cache[key] = { pace: s365Pace, source: "365scores", updatedAt: Date.now() };
+    saveCache();
+    return { pace: s365Pace, source: "365scores" };
   }
 
-  // 2. Check ESPN public box scores (NBA, NCAA, WNBA, FIBA)
+  // 2. ESPN public box scores fallback (NBA, NCAA Men/Women, WNBA, FIBA)
   const espnPace = await fetchEspnTeamPace(teamName);
   if (espnPace !== null) {
     cache[key] = { pace: espnPace, source: "espn", updatedAt: Date.now() };
