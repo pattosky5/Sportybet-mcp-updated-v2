@@ -1,3 +1,4 @@
+import { fixPicks } from "./pickPostProcessor.js";
 import { TeamMatchupStats } from "./stats.js";
 
 export type MarketCategory =
@@ -372,7 +373,7 @@ export function applyQuotasSortAndPage(
     for (const q of queues) if (i < q.length) mixed.push(q[i]);
   }
 
-  const combined = [...mixed, ...extra.sort(compare)];
+  const combined = fixPicks([...mixed, ...extra.sort(compare)], { limit: 500, perEvent: 2 });
   return {
     totalMatched: combined.length,
     items: combined.slice(offset, offset + limit).sort(compare),
