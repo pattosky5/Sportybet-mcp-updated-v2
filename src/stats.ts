@@ -10,9 +10,10 @@ export interface TeamMatchupStats {
   homeRestDays?: number;
   awayRestDays?: number;
   completeness: number;
+  matched?: boolean;
 }
 
-const CACHE_FILE = "/tmp/sportybet_stats_cache.json";
+const CACHE_FILE = "/tmp/sportybet_stats_cache_v2.json";
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
 function loadCache(): Record<string, { ts: number; data: TeamMatchupStats }> {

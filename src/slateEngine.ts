@@ -74,9 +74,9 @@ export function extractEventMarkets(
 
     // 1. Winner (1X2 / Moneyline)
     if (mid === "1" || mid === "186" || mid === "219" || desc === "1x2" || desc === "winner") {
-      const h = active.find((o: any) => (o.outcomeName ?? o.name) === "1" || (o.outcomeName ?? o.name) === homeTeam);
+      const h = active.find((o: any) => ["1", "Home"].includes(o.outcomeName ?? o.name) || (o.outcomeName ?? o.name) === homeTeam);
       const d = active.find((o: any) => (o.outcomeName ?? o.name) === "X" || (o.outcomeName ?? o.name) === "Draw");
-      const a = active.find((o: any) => (o.outcomeName ?? o.name) === "2" || (o.outcomeName ?? o.name) === awayTeam);
+      const a = active.find((o: any) => ["2", "Away"].includes(o.outcomeName ?? o.name) || (o.outcomeName ?? o.name) === awayTeam);
       if (h) {
         results.push({
           eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
@@ -95,7 +95,8 @@ export function extractEventMarkets(
     // 2. Double Chance
     else if (mid === "10" || desc.includes("double chance")) {
       for (const code of ["1X", "X2", "12"]) {
-        const hit = active.find((o: any) => (o.outcomeName ?? o.name) === code);
+        const alias = ({ "1X": "Home or Draw", X2: "Draw or Away", "12": "Home or Away" } as Record<string, string>)[code];
+        const hit = active.find((o: any) => [code, alias].includes(o.outcomeName ?? o.name));
         if (hit) {
           results.push({
             eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
@@ -129,7 +130,7 @@ export function extractEventMarkets(
       const mType: MarketCategory = sport === "tennis" ? "tennis_games" : "total";
       const over = active.find((o: any) => String((o.outcomeName ?? o.name)).startsWith("Over"));
       const under = active.find((o: any) => String((o.outcomeName ?? o.name)).startsWith("Under"));
-      const prefix = period === "1H" ? "1H " : "";
+      const prefix = period === "1H" ? "1H " : (period as string) === "PART" ? `${m.marketName ?? m.desc} ` : "";
       if (over && line !== undefined) {
         results.push({
           eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
@@ -149,7 +150,20 @@ export function extractEventMarkets(
     else if (["16", "187", "223", "237"].includes(mid) || desc.includes("handicap") || desc.includes("spread")) {
       const h = active.find((o: any) => /^(home|1)\b/i.test(String(o.outcomeName ?? o.name)) || String(o.outcomeName ?? o.name).startsWith(homeTeam));
       const a = active.find((o: any) => /^(away|2)\b/i.test(String(o.outcomeName ?? o.name)) || String(o.outcomeName ?? o.name).startsWith(awayTeam));
-      if (h && line !== undefined) {
+      const euro = spec.match(/hcp=(\d+):(\d+)/i);
+      if (euro) {
+        const home = active.find((o: any) => /^(home|1\b)/i.test(String(o.outcomeName ?? o.name)));
+        const rest = active.filter((o: any) => o !== home);
+        if (home && rest.length === 2) {
+          const prefix = period === "FT" ? "" : `${period} `;
+          results.push({
+            eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
+            marketType: "spread", period, selection: `${prefix}Home 3-way Handicap (${euro[1]}:${euro[2]})`,
+            line: Number(euro[1]) - Number(euro[2]), odds: Number(home.odds),
+            oppositeOdds: 1 / rest.reduce((t: number, o: any) => t + 1 / Number(o.odds), 0),
+          });
+        }
+      } else if (h && line !== undefined) {
         const prefix = period === "1H" ? "1H " : "";
         results.push({
           eventId, sport, league, country, isWomens, homeTeam, awayTeam, kickoffMs, kickoffWAT,
@@ -244,9 +258,17 @@ export function scoreMarketWithStats(
   reasons.push(`No-Vig Prob: ${(noVigProb * 100).toFixed(1)}% @ ${m.odds.toFixed(2)}`);
 
   let pillarsAvailable = 0;
-  let formRate: number | undefined = externalStats.l10Form;
-  if (nativeSplits && typeof nativeSplits.combO15Pct === "number") {
-    formRate = nativeSplits.combO15Pct / 100;
+  let formRate: number | undefined;
+  const backsHome = m.selection.startsWith("Home (") || m.selection === "DC 1X" || m.selection.startsWith("Home Spread");
+  const backsAway = m.selection.startsWith("Away (") || m.selection === "DC X2";
+  if (externalStats.l10Form !== undefined && m.period === "FT") {
+    if (backsHome) formRate = externalStats.l10Form;
+    else if (backsAway) formRate = 1 - externalStats.l10Form;
+  }
+  const goalsOver = m.sport === "football" && m.period === "FT" && m.marketType === "total" && m.selection.startsWith("Over");
+  if (goalsOver && nativeSplits) {
+    const pct = m.line === 1.5 ? nativeSplits.combO15Pct : m.line === 2.5 ? nativeSplits.combO25Pct : undefined;
+    if (typeof pct === "number") formRate = pct / 100;
   }
   if (formRate !== undefined) pillarsAvailable++;
   const h2hEdge: number | undefined = typeof nativeSplits?.h2hEdge === 'number' ? nativeSplits.h2hEdge : externalStats.h2hEdge;
@@ -331,9 +353,10 @@ export function scoreMarketWithStats(
   }
 
   const badgeStr = extraBadges.filter(Boolean).join(" ");
+  const bankerTag = completeness >= 0.7 ? "[BANKER-ELIGIBLE] " : "";
   const formattedLine =
     `[${tier} | Score:${compositeScore} | NoVig:${(noVigProb * 100).toFixed(0)}% | Data:${Math.round(completeness * 100)}%] ` +
-    `${badgeStr ? badgeStr + " " : ""}[${m.sport.toUpperCase()} | ${m.league}] ` +
+    `${bankerTag}${badgeStr ? badgeStr + " " : ""}[${m.sport.toUpperCase()} | ${m.league}] ` +
     `${m.homeTeam} vs ${m.awayTeam} (${m.kickoffWAT}) -> ${m.selection} @ ${m.odds.toFixed(2)} | Why: ${reasons.slice(1).join("; ") || "Price efficiency"}`;
 
   return {
