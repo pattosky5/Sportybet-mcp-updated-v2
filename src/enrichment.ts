@@ -93,20 +93,22 @@ export function getBasketballPaceBadge(
   awayTotals: number[],
   leaguePoolTotals: number[],
   marketTotal?: number,
-  extPace?: number
+  extPace?: number,
+  selection = ""
 ): { badge: string; bonusScore: number } {
   if (homeTotals.length < 3 || awayTotals.length < 3) {
-    // True possessions per game (55 - 115 range from ESPN / RealGM)
+    // True possessions per game (40/48-min scaled from 365Scores / ESPN)
     if (extPace && extPace >= 45 && extPace <= 120) {
-      const isNbaScale = extPace >= 88;
-      const isHigh = isNbaScale ? extPace >= 100.5 : extPace >= 73.5;
-      const isSlow = isNbaScale ? extPace <= 96.5 : extPace <= 68.5;
+      const is48 = /\b(NBA|CBA|PBA)\b/i.test(leagueName || "");
+      const isHigh = extPace >= (is48 ? 100.5 : 73.5);
+      const isSlow = extPace <= (is48 ? 96.5 : 68.5);
+      const sel = (selection || "").toLowerCase();
+      const side = sel.includes("under") ? "under" : sel.includes("over") ? "over" : "neutral";
+      const agrees = (isHigh && side === "over") || (isSlow && side === "under");
       const tag = isHigh ? "🔥High" : isSlow ? "🧊Slow" : "⚖️Avg";
-      const clash = isHigh ? "🔥TRACK MEET (Over)" : isSlow ? "🧊GRIND (Under)" : "Balanced";
-      const bonusScore = isHigh ? 12 : isSlow ? 10 : 0;
       return {
-        badge: `[🏀 PACE: ${tag}(${extPace} poss) - ${clash}]`,
-        bonusScore,
+        badge: `[🏀 PACE: ${tag} (${extPace.toFixed(1)} poss)]`,
+        bonusScore: agrees ? 10 : 0,
       };
     }
 
