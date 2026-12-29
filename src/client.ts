@@ -653,6 +653,7 @@ export class SportyBetClient {
           ? new Date(ev.estimateStartTime).toLocaleString("en-NG", { timeZone: "Africa/Lagos" })
           : "Unknown",
         eventStatus: ev.status ?? ev.matchStatus ?? "NotStarted",
+        kickoffMs: Number(ev.estimateStartTime ?? 0),
         selections,
       };
     });

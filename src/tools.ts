@@ -349,19 +349,23 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
         );
 
         const eventResults = await mapInChunks(uniqueEvents, 4, (([eventId, sport]) =>
-            client.fetchEventDetails(eventId, sport as SportKey, region as SportyRegion)
+            client.fetchEventDetails(eventId, sport as SportKey, region as SportyRegion).catch(() => null)
           )
         );
 
         const fixtureMap = new Map<string, SportyBetFixture>(
-          eventResults.map((ev) => [ev.eventId, ev])
+          eventResults.flatMap((ev) => (ev ? [[ev.eventId, ev] as [string, SportyBetFixture]] : []))
         );
 
-        const { valid, warnings } = validateSelectionsAgainstLive(
+        const { valid, warnings, removed } = validateSelectionsAgainstLive(
           selections as BetSelectionInput[],
           fixtureMap,
           maxSlippagePercent
         );
+
+        if (!valid.length) {
+          throw new Error(`NO_VALID_LEGS: nothing could be booked. ${removed.join(" | ")}`);
+        }
 
         const { shareData, keptSelections, droppedWarnings } = await client.createShareBookingCodeWithAutoRepair(
           valid.map((v) => ({
@@ -374,7 +378,13 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
         );
         const keptSet = new Set(keptSelections.map((k) => k.eventId));
         const finalValid = valid.filter((v) => keptSet.has(v.eventId));
-        const allWarnings = [...warnings, ...droppedWarnings.map((w) => `${w.eventId} (${w.reason})`)];
+        const removedLegs = [
+          ...removed,
+          ...droppedWarnings.map((w) => {
+            const v = valid.find((x) => x.eventId === w.eventId);
+            return `${v?.matchName ?? w.eventId}: ${w.reason}`;
+          }),
+        ];
         const bonus = calculateSportyBonus(finalValid.map((v) => v.liveOdds));
 
         return {
@@ -390,8 +400,11 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
                     ? new Date(shareData.deadline).toISOString()
                     : undefined,
                   oddsSummary: bonus,
+                  requestedCount: selections.length,
+                  bookedCount: finalValid.length,
+                  removedLegs,
                   legs: finalValid,
-                  warnings: allWarnings,
+                  warnings,
                   safetyNotice: "Booking code prepared only. No wager or stake has been placed.",
                 }),
             },
@@ -424,9 +437,9 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           bookingCode,
           sourceRegion as SportyRegion
         );
-        const outcomes: any[] = existing?.outcomes ?? [];
+        const games: any[] = existing?.games ?? [];
 
-        if (!outcomes.length) {
+        if (!games.length) {
           throw new Error("BOOKING_EMPTY: No selections found on source booking code.");
         }
 
@@ -434,26 +447,32 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
         const droppedLegs: string[] = [];
         const keptInputs: BetSelectionInput[] = [];
 
-        for (const leg of outcomes) {
-          const evId = String(leg.eventId);
+        for (const game of games) {
+          const evId = String(game.eventId);
+          const name = `${game.match} [${evId}]`;
+          const picks: any[] = game.selections ?? [];
           if (excludeSet.has(evId)) {
-            droppedLegs.push(`${evId} (excluded by user)`);
+            droppedLegs.push(`${name} (excluded by user)`);
             continue;
           }
-          if (Number(leg.isActive) !== 1 || Number(leg.estimateStartTime) <= Date.now()) {
-            droppedLegs.push(`${evId} (started or suspended)`);
+          if (picks.length !== 1) {
+            droppedLegs.push(`${name} (${picks.length} picks on one match, cannot copy safely)`);
             continue;
           }
-          const liveOdds = parseFloat(leg.odds) || 0;
-          if (maxLegOdds && liveOdds > maxLegOdds) {
-            droppedLegs.push(`${evId} (odds ${liveOdds} exceeded cap ${maxLegOdds})`);
+          const leg = picks[0];
+          if (leg.status !== "active" || !(game.kickoffMs > Date.now())) {
+            droppedLegs.push(`${name} (started or suspended)`);
+            continue;
+          }
+          if (maxLegOdds && leg.odds > maxLegOdds) {
+            droppedLegs.push(`${name} (odds ${leg.odds} exceeded cap ${maxLegOdds})`);
             continue;
           }
 
           keptInputs.push({
             eventId: evId,
-            marketId: String(leg.marketId),
-            outcomeId: String(leg.outcomeId),
+            marketId: leg.marketId,
+            outcomeId: leg.outcomeId,
             specifier: leg.specifier || undefined,
           });
         }
@@ -462,7 +481,12 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
           throw new Error("NO_VALID_LEGS_REMAINING: All legs were filtered out or expired.");
         }
 
-        const shareData = await client.createShareBookingCode(keptInputs, destRegion);
+        const { shareData, keptSelections, droppedWarnings } =
+          await client.createShareBookingCodeWithAutoRepair(keptInputs, destRegion);
+        droppedLegs.push(...droppedWarnings.map((w) => {
+          const game = games.find((g) => String(g.eventId) === w.eventId);
+          return `${game?.match ?? w.eventId} [${w.eventId}] (${w.reason})`;
+        }));
         return {
           content: [
             {
@@ -473,7 +497,7 @@ export function registerTools(server: McpServer, client: SportyBetClient): void 
                   newBookingCode: shareData.shareCode,
                   shareURL: shareData.shareURL,
                   region: destRegion,
-                  keptCount: keptInputs.length,
+                  keptCount: keptSelections.length,
                   droppedLegs,
                   safetyNotice: "Booking code cloned only. No wager or stake has been placed.",
                 }),

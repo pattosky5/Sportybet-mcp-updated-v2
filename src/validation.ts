@@ -74,18 +74,19 @@ export function validateSelectionsAgainstLive(
   inputs: BetSelectionInput[],
   fixturesByEventId: Map<string, SportyBetFixture>,
   maxSlippagePercent = 10
-): { valid: ValidatedSelection[]; warnings: string[] } {
+): { valid: ValidatedSelection[]; warnings: string[]; removed: string[] } {
   const seenEvents = new Set<string>();
   const valid: ValidatedSelection[] = [];
   const warnings: string[] = [];
+  const removed: string[] = [];
 
   for (const sel of inputs) {
+    try {
     if (seenEvents.has(sel.eventId)) {
       throw new Error(
         `VALIDATION_FAILED: Duplicate event ${sel.eventId}. Standard accumulators cannot combine multiple markets from the same match.`
       );
     }
-    seenEvents.add(sel.eventId);
 
     const fixture = fixturesByEventId.get(sel.eventId);
     if (!fixture) {
@@ -100,65 +101,30 @@ export function validateSelectionsAgainstLive(
       );
     }
 
-    let market = fixture.markets.find(
+    // Exact match only: never swap in another market, line or outcome.
+    const wantSpec = normSpec(sel.specifier);
+    const matches = fixture.markets.filter(
       (m) =>
         m.marketId === sel.marketId &&
-        (sel.specifier !== undefined && sel.specifier !== ""
-          ? m.specifier === sel.specifier
-          : true)
+        (wantSpec ? normSpec(m.specifier) === wantSpec : true) &&
+        m.outcomes.some((o) => o.outcomeId === sel.outcomeId)
     );
-
-    if (!market) {
-      const fbSel = sel as unknown as Record<string, unknown>;
-      const fbOName = String(fbSel.outcomeName ?? fbSel.selection ?? "").toLowerCase().trim();
-      const reqSpec = normSpec(sel.specifier);
-      if (reqSpec) {
-        market = fixture.markets.find((m) =>
-          normSpec(m.specifier) === reqSpec &&
-          m.outcomes.some((o) => o.isActive && (o.outcomeId === sel.outcomeId || (fbOName && o.outcomeName.toLowerCase().trim() === fbOName)))
-        );
-      }
-      if (!market && fbOName) {
-        market = fixture.markets.find((m) =>
-          m.outcomes.some((o) => o.isActive && o.outcomeName.toLowerCase().trim() === fbOName)
-        );
-      }
-    }
-    if (!market) {
-      const selAny = sel as unknown as Record<string, unknown>;
-      const reqMName = String(selAny.marketName ?? "").toLowerCase().trim();
-      const baseId = String(sel.marketId ?? "").split("_")[0];
-      market =
-        fixture.markets.find((m) => String(m.marketId).split("_")[0] === baseId && m.outcomes.some((o) => o.isActive && o.outcomeId === sel.outcomeId)) ??
-        (reqMName
-          ? fixture.markets.find((m) => m.marketName.toLowerCase().includes(reqMName) && m.outcomes.some((o) => o.isActive))
-          : undefined) ??
-        fixture.markets.find((m) => String(m.marketId).split("_")[0] === baseId && m.outcomes.some((o) => o.isActive));
-    }
-
-    if (!market) {
+    const label = `${fixture.homeTeam} vs ${fixture.awayTeam}`;
+    if (matches.length === 0) {
       throw new Error(
-        `VALIDATION_FAILED: Market ${sel.marketId} not found on ${fixture.homeTeam} vs ${fixture.awayTeam}.`
+        `VALIDATION_FAILED: Market ${sel.marketId}${wantSpec ? ` (${wantSpec})` : ""} with outcome ${sel.outcomeId} not found on ${label}.`
       );
     }
-
-    const selAny = sel as unknown as Record<string, unknown>;
-    const reqOName = String(selAny.outcomeName ?? selAny.selection ?? "").toLowerCase().trim();
-    let outcome = market.outcomes.find((o) => o.outcomeId === sel.outcomeId && o.isActive);
-    if (!outcome && reqOName) {
-      outcome = market.outcomes.find((o) => o.isActive && o.outcomeName.toLowerCase().trim() === reqOName);
+    if (matches.length > 1) {
+      throw new Error(
+        `VALIDATION_FAILED: Market ${sel.marketId} on ${label} has several lines. Send the exact specifier.`
+      );
     }
-    if (!outcome && sel.expectedOdds && sel.expectedOdds > 0) {
-      outcome = market.outcomes.find((o) => o.isActive && Math.abs(o.odds - sel.expectedOdds!) <= 0.03);
-    }
-    if (!outcome) {
-      outcome = market.outcomes.find((o) => o.outcomeId === sel.outcomeId);
-    }
+    const market = matches[0];
+    const outcome = market.outcomes.find((o) => o.outcomeId === sel.outcomeId);
 
     if (!outcome || !outcome.isActive || outcome.odds <= 1.0) {
-      throw new Error(
-        `VALIDATION_FAILED: Outcome ${sel.outcomeId} is suspended or unavailable on ${fixture.homeTeam} vs ${fixture.awayTeam}.`
-      );
+      throw new Error(`VALIDATION_FAILED: Outcome ${sel.outcomeId} is suspended on ${label}.`);
     }
 
     let oddsDeltaPercent: number | undefined;
@@ -178,6 +144,7 @@ export function validateSelectionsAgainstLive(
       }
     }
 
+    seenEvents.add(sel.eventId);
     valid.push({
       eventId: fixture.eventId,
       sport: (sel.sport ?? fixture.sport) as SportKey,
@@ -191,7 +158,12 @@ export function validateSelectionsAgainstLive(
       qualifiesForBonus: outcome.odds >= BONUS_MIN_ODDS,
       oddsDeltaPercent,
     });
+    } catch (err: any) {
+      const f = fixturesByEventId.get(sel.eventId);
+      const name = f ? `${f.homeTeam} vs ${f.awayTeam} [${sel.eventId}]` : sel.eventId;
+      removed.push(`${name}: ${err.message}`);
+    }
   }
 
-  return { valid, warnings };
+  return { valid, warnings, removed };
 }
